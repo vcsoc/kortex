@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Kortex</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="graph.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <b><i>K</i> Kortex</b
+      ><select id="repo" aria-label="Project"></select
+      ><span id="live"></span><button id="refresh">Refresh</button
+      ><button id="theme">Light</button>
+    </header>
+    <main>
+      <aside>
+        <h3>Project atlas</h3>
+        <div id="stats"></div>
+        <button id="home">All symbols</button
+        ><input
+          id="folder"
+          aria-label="Filter by path prefix"
+          placeholder="Path prefix + Enter"
+        /><input
+          id="search"
+          type="search"
+          aria-label="Search symbols"
+          placeholder="Find a symbol   /"
+        />
+        <div id="results"></div>
+        <nav>
+          <button id="prev">Previous</button><small id="page"></small
+          ><button id="next">Next</button>
+        </nav>
+      </aside>
+      <section>
+        <div class="toolbar">
+          <select id="relation" aria-label="Relationship"></select
+          ><select id="depth" aria-label="Traversal depth">
+            <option value="1">1 hop</option>
+            <option value="2" selected>2 hops</option>
+            <option value="3">3 hops</option>
+            <option value="5">5 hops</option></select
+          ><button id="fit">Fit</button
+          ><button id="minus" aria-label="Zoom out">−</button
+          ><button id="plus" aria-label="Zoom in">+</button>
+        </div>
+        <div id="stage">
+          <canvas id="links"></canvas
+          ><canvas
+            id="map"
+            aria-label="Graph. Select symbols in the list for keyboard navigation."
+          ></canvas>
+          <div id="tip" hidden></div>
+        </div>
+        <footer>
+          <span id="counts"></span><span>Drag to move · Scroll to zoom</span>
+        </footer>
+      </section>
+      <aside id="info">
+        <h3>Inspector</h3>
+        <h2 id="name">Select a symbol</h2>
+        <p id="meta">
+          Click a node to inspect its source. Double-click to explore its
+          neighborhood.
+        </p>
+        <div id="actions" hidden>
+          <button id="expand">Focus</button><button id="impact">Impact</button
+          ><button id="pin">Trace from here</button>
+        </div>
+        <div id="tracebar" hidden>
+          <p id="from"></p>
+          <button id="trace">Trace to selection</button
+          ><button id="clear">Clear</button>
+        </div>
+        <div id="analysis"></div>
+        <div id="source"></div>
+        <div id="neighbors"></div>
+      </aside>
+    </main>
+    <div id="message" role="status"></div>
+  </body>
+</html>

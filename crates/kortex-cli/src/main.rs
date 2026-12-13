@@ -94,6 +94,11 @@ enum Command {
     Status {
         path: Option<PathBuf>,
     },
+    /// Open the indexed project in the native Kortex desktop explorer.
+    View {
+        #[arg(default_value = ".", conflicts_with = "repo")]
+        path: PathBuf,
+    },
     /// Validate a selected registered graph; automatic browser handoff is not yet available.
     Dashboard {
         #[arg(default_value = ".", conflicts_with = "repo")]
@@ -321,6 +326,41 @@ fn run(cli: Cli) -> Result<()> {
         ),
         Command::Completion { shell } => {
             clap_complete::generate(shell, &mut Cli::command(), "kortex", &mut std::io::stdout())
+        }
+        Command::View { path } => {
+            let selector = cli
+                .repo
+                .as_deref()
+                .or_else(|| path.to_str())
+                .ok_or_else(|| Error::new("PATH_REFUSED", "Expected UTF-8 project path", 8))?;
+            let (root, _) = resolve_selection(Some(selector), cli.config.as_deref())?;
+            let id = kortex_core::id(&["repository", &kortex_core::public_path(&root)]);
+            ReadService::open_registered(&id, &root, cli.config.as_deref())?;
+            let viewer = std::env::current_exe()?
+                .with_file_name(format!("kortex-viewer{}", std::env::consts::EXE_SUFFIX));
+            let status = std::process::Command::new(&viewer)
+                .arg(&id)
+                .status()
+                .map_err(|e| {
+                    Error::new(
+                        "VIEWER_UNAVAILABLE",
+                        format!(
+                            "Cannot launch {}: {e}. Install kortex-viewer beside kortex.",
+                            viewer.display()
+                        ),
+                        2,
+                    )
+                })?;
+            if !status.success() {
+                return Err(Error::new(
+                    "VIEWER_FAILED",
+                    format!("Viewer exited with {status}"),
+                    1,
+                ));
+            }
+            if output {
+                emit(json!({"repo_id":id,"closed":true}), true);
+            }
         }
         Command::Dashboard { path, check } => {
             if cli.repo.is_some() {

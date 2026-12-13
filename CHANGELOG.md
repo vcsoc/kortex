@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4 - Desktop graph viewer
+
+- Open local registered graphs in the Rust/Tauri desktop viewer with kortex view.
+
 ## 0.1.3 - Readable indexing
 
 - Show project, languages, graph totals, parse reuse, verification, diagnostics and elapsed time. Keep --json stable.
