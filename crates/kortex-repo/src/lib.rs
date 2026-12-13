@@ -202,6 +202,8 @@ pub struct DiscoveryStats {
     pub reader: ConfinedReadStats,
 }
 
+// Legacy CLI discovery stays separate from explicit policy authority. Never
+// retry failed discover_authorized_* calls through the legacy walker.
 pub fn discover(root: &Path, config: &Config) -> Result<Inventory> {
     discover_impl(root, config, None, None)
 }

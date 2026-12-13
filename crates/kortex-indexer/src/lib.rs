@@ -29,6 +29,29 @@ pub fn index(path: &Path, config: &Config, options: &Options) -> Result<Report> 
 }
 /// Index an already selected effective root. Does not expand to a Git ancestor or relocate twice.
 pub fn index_at_root(path: &Path, config: &Config, options: &Options) -> Result<Report> {
+    let control = kortex_core::RequestControl::new(std::time::Duration::from_secs(24 * 60 * 60))?;
+    index_selected(path, config, options, None, &control)
+}
+
+/// Index using policy authority explicitly supplied by the SDK caller.
+/// Callers must reacquire external policy bytes before each invocation; an
+/// attestation is not itself a durable freshness token.
+pub fn index_at_root_authorized(
+    path: &Path,
+    config: &Config,
+    options: &Options,
+    inputs: &kortex_repo::PolicyInputs,
+    control: &kortex_core::RequestControl,
+) -> Result<Report> {
+    index_selected(path, config, options, Some(inputs), control)
+}
+fn index_selected(
+    path: &Path,
+    config: &Config,
+    options: &Options,
+    inputs: Option<&kortex_repo::PolicyInputs>,
+    control: &kortex_core::RequestControl,
+) -> Result<Report> {
     config.validate()?;
     let root = path.canonicalize()?;
     if !root.is_dir() || root.to_str().is_none() {
@@ -38,6 +61,18 @@ pub fn index_at_root(path: &Path, config: &Config, options: &Options) -> Result<
             8,
         ));
     }
+    // Establish policy authority before creating or opening an index.
+    let discover = || -> Result<_> {
+        match inputs {
+            Some(inputs) => {
+                kortex_repo::discover_authorized_profiled(&root, config, inputs, control)
+                    .map(|(inventory, _, policy)| (inventory, Some(policy.digest)))
+            }
+            None => kortex_repo::discover_with_control(&root, config, control)
+                .map(|inventory| (inventory, None)),
+        }
+    };
+    let (inventory, policy) = discover()?;
     let directory = Store::directory_for(&root, &config.index.storage)?;
     let mut store = if !options.dry_run || directory.join("index.db").exists() {
         Some(Store::open_with_storage(
@@ -61,7 +96,6 @@ pub fn index_at_root(path: &Path, config: &Config, options: &Options) -> Result<
     let old = store.as_ref().and_then(|s| s.load().ok());
     let config_hash = config.fingerprint()?;
     let repo_id = id(&["repository", &public_path(&root)]);
-    let inventory = kortex_repo::discover(&root, config)?;
     let cached: std::collections::BTreeMap<_, _> = old
         .as_ref()
         .filter(|o| {
@@ -179,41 +213,25 @@ pub fn index_at_root(path: &Path, config: &Config, options: &Options) -> Result<
             max_fact_bytes: limits.max_parsed_bytes,
         },
     )?;
-    if options.verify {
-        let fresh = kortex_repo::discover(&root, config)?;
-        let before: Vec<_> = snapshot
-            .files
-            .iter()
-            .map(|f| (&f.path, &f.content_hash))
-            .collect();
-        let after: Vec<_> = fresh
-            .files
-            .iter()
-            .map(|f| (&f.path, &f.content_hash))
-            .collect();
-        if before != after {
-            return Err(Error::new(
-                "FILES_CHANGED",
-                "repository changed during indexing; retry",
-                7,
-            ));
-        }
-    } else {
-        // Always revalidate source hashes before publishing, even when inventory verification is off.
-        for file in &snapshot.files {
-            let source = kortex_repo::read_confined(
-                &root,
-                &file.path,
-                config.repository.max_file_size_bytes,
-            )?;
-            if kortex_core::hash(source) != file.content_hash {
-                return Err(Error::new(
-                    "FILES_CHANGED",
-                    format!("{} changed during indexing", file.path),
-                    7,
-                ));
-            }
-        }
+    // Re-evaluate selected policy and the full inventory even without --verify:
+    // source-only checks cannot detect newly included or excluded paths.
+    let (fresh, fresh_policy) = discover()?;
+    let before: Vec<_> = snapshot
+        .files
+        .iter()
+        .map(|f| (&f.path, &f.content_hash))
+        .collect();
+    let after: Vec<_> = fresh
+        .files
+        .iter()
+        .map(|f| (&f.path, &f.content_hash))
+        .collect();
+    if policy != fresh_policy || before != after {
+        return Err(Error::new(
+            "FILES_CHANGED",
+            "repository or ignore policy changed during indexing; retry",
+            7,
+        ));
     }
     if snapshot.resolution_hash != kortex_repo::inputs::resolution_fingerprint(&root) {
         return Err(Error::new(

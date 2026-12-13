@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 - Index and dashboard foundations
+
+- Integrate dashboard preflight, Go production/test separation, ASCII search fast paths and explicit SDK policy checks. Revalidate inventories before publishing.
+
 ## 0.1.1 - Godot indexing
 
 - Index GDScript declarations, calls, signals, inheritance and resource loads. Link Godot text scenes, resources, project autoloads and explicit scene connections. Skip generated `.godot/` and `.import/` caches.

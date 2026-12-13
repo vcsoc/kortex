@@ -658,24 +658,28 @@ fn module_files<'a>(
                     snapshot
                         .directory(parent)
                         .filter(|f| {
-                            f.symbols
-                                .iter()
-                                .find(|s| s.kind == "file")
-                                .map(|s| &s.attributes["package"])
-                                == file
-                                    .symbols
+                            (file.path.ends_with("_test.go") || !f.path.ends_with("_test.go"))
+                                && f.symbols
                                     .iter()
                                     .find(|s| s.kind == "file")
                                     .map(|s| &s.attributes["package"])
+                                    == file
+                                        .symbols
+                                        .iter()
+                                        .find(|s| s.kind == "file")
+                                        .map(|s| &s.attributes["package"])
                         })
                         .map(|f| f.path.clone()),
                 );
             } else if let Some(prefix) = go_module
-                && let Some(relative) = module.strip_prefix(&format!("{prefix}/"))
+                && let Some(relative) = module
+                    .strip_prefix(&format!("{prefix}/"))
+                    .or_else(|| (module == prefix).then_some(""))
             {
                 paths.extend(
                     snapshot
                         .directory(Path::new(relative))
+                        .filter(|f| !f.path.ends_with("_test.go"))
                         .map(|f| f.path.clone()),
                 );
             }
@@ -737,6 +741,72 @@ fn edge(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn go_file(path: &str, package: &str) -> ParsedFile {
+        let symbol = Symbol {
+            symbol_id: format!("{path}:file"),
+            symbol_revision_id: String::new(),
+            repo_id: "test".into(),
+            kind: "file".into(),
+            language: "go".into(),
+            name: path.into(),
+            qualified_name: path.into(),
+            file_path: path.into(),
+            span: Default::default(),
+            signature: String::new(),
+            visibility: "unknown".into(),
+            attributes: serde_json::json!({"package": package}),
+            content_hash: String::new(),
+            doc_comment: None,
+            owner_id: None,
+        };
+        ParsedFile {
+            path: path.into(),
+            language: "go".into(),
+            content_hash: String::new(),
+            size_bytes: 0,
+            symbols: vec![symbol],
+            references: vec![],
+            imports: vec![],
+            import_scopes: vec![],
+            import_spans: vec![],
+            diagnostics: vec![],
+        }
+    }
+
+    #[test]
+    fn go_imports_exclude_test_files_and_support_module_root() {
+        let snapshot = Snapshot {
+            files: vec![
+                go_file("root.go", "root"),
+                go_file("root_test.go", "root"),
+                go_file("cmd/main.go", "main"),
+                go_file("pkg/a.go", "pkg"),
+                go_file("pkg/b.go", "pkg"),
+                go_file("pkg/a_test.go", "pkg"),
+                go_file("pkg/external_test.go", "pkg_test"),
+            ],
+            ..Default::default()
+        };
+        let lookup = Lookup::new(&snapshot);
+        let paths = |file: usize, module: &str| {
+            module_files(
+                &lookup,
+                &snapshot.files[file],
+                module,
+                Some("example.com/app"),
+            )
+            .into_iter()
+            .map(|f| f.path.as_str())
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(paths(2, "example.com/app"), ["root.go"]);
+        assert_eq!(paths(2, "example.com/app/pkg"), ["pkg/a.go", "pkg/b.go"]);
+        assert!(paths(2, "example.com/application").is_empty());
+        assert_eq!(paths(3, ""), ["pkg/a.go", "pkg/b.go"]);
+        assert_eq!(paths(5, ""), ["pkg/a.go", "pkg/b.go", "pkg/a_test.go"]);
+        assert_eq!(paths(6, ""), ["pkg/external_test.go"]);
+    }
+
     #[test]
     fn path_traversal_normalization() {
         assert_eq!(normalized(Path::new("a/../b")).unwrap(), "b");

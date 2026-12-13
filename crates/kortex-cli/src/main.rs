@@ -94,6 +94,14 @@ enum Command {
     Status {
         path: Option<PathBuf>,
     },
+    /// Validate a selected registered graph; automatic browser handoff is not yet available.
+    Dashboard {
+        #[arg(default_value = ".", conflicts_with = "repo")]
+        path: PathBuf,
+        /// Inspect the selected graph without starting a service or opening a browser.
+        #[arg(long)]
+        check: bool,
+    },
     Repos {
         #[command(subcommand)]
         command: Repos,
@@ -313,6 +321,32 @@ fn run(cli: Cli) -> Result<()> {
         ),
         Command::Completion { shell } => {
             clap_complete::generate(shell, &mut Cli::command(), "kortex", &mut std::io::stdout())
+        }
+        Command::Dashboard { path, check } => {
+            if cli.repo.is_some() {
+                return Err(Error::new(
+                    "INVALID_USAGE",
+                    "dashboard selects a path, not --repo",
+                    2,
+                ));
+            }
+            let path = path
+                .to_str()
+                .ok_or_else(|| Error::new("PATH_REFUSED", "repository path must be UTF-8", 8))?;
+            let (root, _) = resolve_selection(Some(path), cli.config.as_deref())?;
+            let repo_id = kortex_core::id(&["repository", &kortex_core::public_path(&root)]);
+            let service = ReadService::open_registered(&repo_id, &root, cli.config.as_deref())?;
+            let control = RequestControl::new(std::time::Duration::from_secs(30))?;
+            let status = service.execute_with_control("status", &json!({}), &control)?;
+            if check {
+                emit(status, output);
+            } else {
+                return Err(Error::new(
+                    "DASHBOARD_UNAVAILABLE",
+                    "secure automatic browser handoff is not implemented; no service was started. Use dashboard --check to inspect the selected graph, or see web/README.md for explicit authenticated setup",
+                    2,
+                ));
+            }
         }
         Command::Init { path } => {
             let root = kortex_repo::root(&path)?;

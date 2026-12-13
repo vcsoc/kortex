@@ -7,6 +7,12 @@ there are no CDNs, remote fonts, telemetry or embedding calls.
 
 ## Local operation
 
+Automatic browser launch and credential handoff are not implemented. `kortex dashboard
+--check [path]` checks an existing registered graph and reports its actual status;
+`kortex dashboard [path]` currently fails closed without starting a server. It never
+indexes or repairs the selected project. The manual authenticated workflow below
+remains available; it does require a token and repository ID.
+
 1. At build time only: `cargo build -p kortex-cli --features http` at the repo
    root, then `cd web && npm ci --ignore-scripts && npm run build`. This produces
    the explicit owner-supplied `web/dist` directory. No Node installation is

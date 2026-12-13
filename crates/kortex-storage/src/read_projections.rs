@@ -12,10 +12,64 @@ mod control_tests;
 fn check_control(control: Option<&RequestControl>) -> Result<()> {
     control.map_or(Ok(()), RequestControl::check)
 }
+fn candidate_lower_prefix(value: &str, lower: &str) -> bool {
+    if value.is_ascii() && lower.is_ascii() {
+        value
+            .as_bytes()
+            .get(..lower.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(lower.as_bytes()))
+    } else {
+        value.to_lowercase().starts_with(lower)
+    }
+}
+
+fn candidate_lower_contains(value: &str, lower: &str) -> bool {
+    if value.is_ascii() && lower.is_ascii() {
+        lower.is_empty()
+            || value
+                .as_bytes()
+                .windows(lower.len())
+                .any(|part| part.eq_ignore_ascii_case(lower.as_bytes()))
+    } else {
+        // Unicode lowercasing is context-sensitive, so retain the whole-string operation.
+        value.to_lowercase().contains(lower)
+    }
+}
+
 fn candidate_row_checkpoint(control: Option<&RequestControl>) -> Result<()> {
     #[cfg(test)]
     control_tests::row_checkpoint();
     check_control(control)
+}
+
+#[cfg(test)]
+mod ascii_candidate_tests {
+    use super::{candidate_lower_contains, candidate_lower_prefix};
+
+    #[test]
+    fn ascii_fast_path_and_unicode_fallback_match_whole_string_lowercasing() {
+        let parts = [
+            "", "A", "z", "_", "%", "\0", ".", "Ä", "İ", "ΟΣ", "Σ", "ς", "σ", "i\u{307}",
+        ];
+        for left in parts {
+            for right in parts {
+                let value = format!("{left}{right}");
+                for query in parts {
+                    let lower = query.to_lowercase();
+                    assert_eq!(
+                        candidate_lower_prefix(&value, &lower),
+                        value.to_lowercase().starts_with(&lower),
+                        "{value:?} {query:?}"
+                    );
+                    assert_eq!(
+                        candidate_lower_contains(&value, &lower),
+                        value.to_lowercase().contains(&lower),
+                        "{value:?} {query:?}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,9 +353,9 @@ impl ReadSession<'_> {
                     && (needed.contains(id)
                         || name == text
                         || qualified == text
-                        || name.to_lowercase().starts_with(&lower)
-                        || qualified.to_lowercase().contains(&lower)
-                        || path.to_lowercase().contains(&lower))
+                        || candidate_lower_prefix(name, &lower)
+                        || candidate_lower_contains(qualified, &lower)
+                        || candidate_lower_contains(path, &lower))
             };
         let items = if source == MetadataSource::LegacySnapshot {
             let inventory = if query_scope {
