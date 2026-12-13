@@ -9,6 +9,7 @@ mod bounds;
 mod context;
 pub use bounds::ResolutionLimits;
 mod extended;
+mod godot;
 mod lookup;
 use lookup::Lookup;
 mod receivers;
@@ -48,6 +49,10 @@ fn resolve_impl(
                     "lexical declaration",
                 )?);
             }
+        }
+        if matches!(file.language.as_str(), "gdscript" | "godot") {
+            godot::resolve(snapshot, file, budget, &mut edges)?;
+            continue;
         }
         for (index, import) in file.imports.iter().enumerate() {
             for target in module_files(snapshot, file, &import.module, go_module) {

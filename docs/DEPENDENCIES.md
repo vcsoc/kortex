@@ -2,7 +2,7 @@
 
 Generated from the locked Cargo resolution. Declarations are not legal approval or CVE clearance. Includes development and target-specific components; the native runtime subset is smaller. Kortex first-party crates are proprietary/private under LICENSE; no public use or distribution grant exists. No GitNexus source, tests, schema or assets were copied. Public release is prohibited by owner policy. This inventory reflects the last verified Cargo resolution; dependencies added during the active P0/P1 wave require refreshed Cargo and frontend inventories before acceptance.
 
-Tree-sitter and the five grammar crates declare MIT; rmcp declares Apache-2.0. Rust crate registry distributions are pinned by version/checksum in Cargo.lock. Build-time grammar C compilation and bundled SQLite are dependencies, not execution of indexed repositories. Runtime grammars are not downloaded.
+The GDScript provider uses `tree-sitter-gdscript` 6.1.0 (MIT, https://github.com/prestonknopp/tree-sitter-gdscript), pinned in Cargo.lock. Tree-sitter and the original five grammar crates declare MIT; rmcp declares Apache-2.0. Rust crate registry distributions are pinned by version/checksum in Cargo.lock. Build-time grammar C compilation and bundled SQLite are dependencies, not execution of indexed repositories. Runtime grammars are not downloaded.
 
 `python3 packaging/sbom.py` emits a machine-readable CycloneDX inventory. `python3 packaging/artifact.py --development` bundles available upstream license/notice files for private packaging smoke tests. Full distribution-obligation review and vulnerability audit remain release gates.
 

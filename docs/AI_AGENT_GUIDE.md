@@ -139,7 +139,7 @@ Supply an explicit `repo` where supported. Apply the same freshness, source-veri
 - Use `kortex COMMAND --help` as the current command contract. Nonzero exits and structured errors require investigation, not a fabricated empty-success result.
 - If Kortex is unavailable or inadequate, state that and fall back to direct search, source reading and authorized tests. Do not block unrelated engineering or pretend graph coverage exists.
 
-Supported parser families are Rust, Python, TypeScript/JavaScript and Go. General type/trait/receiver inference and several module constructs remain incomplete. Extended languages, embeddings, HTTP/explorer, route intelligence and architecture rules are not implemented in this development snapshot.
+Parser families include Rust, Python, TypeScript/JavaScript, Go and GDScript. For Godot, index the full project including `project.godot`, `.tscn` and `.tres`. Verify static signal and autoload links against source and engine behavior. General type/trait/receiver inference and several module constructs remain incomplete. Extended languages, embeddings, HTTP/explorer, route intelligence and architecture rules are not implemented in this development snapshot.
 
 ## Reusable AGENTS.md entry
 

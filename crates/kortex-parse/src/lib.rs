@@ -12,6 +12,7 @@ mod bounds;
 #[cfg(test)]
 mod emission_tests;
 mod extended;
+mod godot;
 mod output;
 mod p0;
 mod semantic;
@@ -38,6 +39,8 @@ impl LanguageProvider for Provider {
             "typescript" => &["ts", "tsx"],
             "javascript" => &["js", "jsx", "mjs", "cjs"],
             "go" => &["go"],
+            "gdscript" => &["gd"],
+            "godot" => &["tscn", "tres", "godot"],
             "java" => &["java"],
             "csharp" => &["cs"],
             "c" => &["c", "h"],
@@ -74,6 +77,7 @@ fn grammar(lang: &str, path: &str) -> Result<Language> {
         "typescript" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
         "javascript" => tree_sitter_javascript::LANGUAGE.into(),
         "go" => tree_sitter_go::LANGUAGE.into(),
+        "gdscript" => tree_sitter_gdscript::LANGUAGE.into(),
         "java" => tree_sitter_java::LANGUAGE.into(),
         "csharp" => tree_sitter_c_sharp::LANGUAGE.into(),
         "c" => tree_sitter_c::LANGUAGE.into(),
@@ -150,6 +154,9 @@ fn parse_impl(
     if let Some(control) = control {
         control.check()?;
     }
+    if lang == "godot" {
+        return godot::resource(repo, path, source, limits, output_limits, control);
+    }
     let mut parser = Parser::new();
     parser
         .set_language(&grammar(lang, path)?)
@@ -177,7 +184,7 @@ fn parse_impl(
         bounds::admit_with_control(tree.root_node(), limits, control)?;
     }
     let mut file = file_node(
-        tree.root_node(),
+        Some(tree.root_node()),
         repo,
         path,
         lang,
@@ -186,7 +193,9 @@ fn parse_impl(
         control,
     )?;
     let file_id = id(&[repo, lang, path, "file"]);
-    if extended::supports(lang) {
+    if lang == "gdscript" {
+        godot::script(tree.root_node(), source, &mut file, &file_id, "", 0)?;
+    } else if extended::supports(lang) {
         extended::extract(tree.root_node(), source, repo, &mut file, &file_id)?;
     } else {
         walk(tree.root_node(), source, repo, &mut file, &file_id, "", 0)?;
@@ -209,8 +218,8 @@ fn parse_impl(
     file.checkpoint()?;
     Ok(file.finish())
 }
-fn file_node(
-    root: Node<'_>,
+fn file_node<'a>(
+    root: impl Into<Option<Node<'a>>>,
     repo: &str,
     path: &str,
     lang: &str,
@@ -218,6 +227,7 @@ fn file_node(
     limits: Option<&OutputLimits>,
     control: Option<&RequestControl>,
 ) -> Result<Sink> {
+    let root = root.into();
     let mut file = Sink::new(
         ParsedFile {
             path: path.into(),
@@ -234,7 +244,7 @@ fn file_node(
         limits,
         control,
     )?;
-    if root.has_error() {
+    if root.is_some_and(|n| n.has_error()) {
         file.diagnostic(format!("{path}: syntax errors; facts may be partial"))?;
     }
     let file_id = id(&[repo, lang, path, "file"]);
@@ -247,7 +257,7 @@ fn file_node(
         name: path.into(),
         qualified_name: path.into(),
         file_path: path.into(),
-        span: span(root),
+        span: root.map(span).unwrap_or_else(|| godot::whole(source)),
         signature: String::new(),
         visibility: "unknown".into(),
         attributes: kortex_json::json!({}),

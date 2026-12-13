@@ -113,6 +113,9 @@ pub fn language(path: &str) -> Option<&'static str> {
         "ts" | "tsx" => Some("typescript"),
         "js" | "jsx" | "mjs" | "cjs" => Some("javascript"),
         "go" => Some("go"),
+        "gd" => Some("gdscript"),
+        "tscn" | "tres" => Some("godot"),
+        "godot" if Path::new(path).file_name()? == "project.godot" => Some("godot"),
         "java" => Some("java"),
         "cs" => Some("csharp"),
         "c" | "h" => Some("c"),
@@ -293,6 +296,8 @@ fn discover_using(
             }
             ![
                 ".git",
+                ".godot",
+                ".import",
                 ".kortex",
                 "node_modules",
                 "target",

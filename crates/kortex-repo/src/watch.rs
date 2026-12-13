@@ -69,7 +69,15 @@ impl Events {
                 entry.depth() == 0
                     || !matches!(
                         entry.file_name().to_str(),
-                        Some(".git" | ".kortex" | "node_modules" | "target" | ".venv")
+                        Some(
+                            ".git"
+                                | ".godot"
+                                | ".import"
+                                | ".kortex"
+                                | "node_modules"
+                                | "target"
+                                | ".venv"
+                        )
                     )
             })
             .build()

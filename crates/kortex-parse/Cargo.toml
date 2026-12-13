@@ -15,6 +15,7 @@ tree-sitter-python.workspace = true
 tree-sitter-typescript.workspace = true
 tree-sitter-javascript.workspace = true
 tree-sitter-go.workspace = true
+tree-sitter-gdscript = "=6.1.0"
 # Audited grammar metadata: MIT; no optional features or runtime downloads.
 tree-sitter-java = "=0.23.5"
 tree-sitter-c-sharp = "=0.23.5"

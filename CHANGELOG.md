@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 - Godot indexing
+
+- Index GDScript declarations, calls, signals, inheritance and resource loads. Link Godot text scenes, resources, project autoloads and explicit scene connections. Skip generated `.godot/` and `.import/` caches.
+
 ## 0.1.0 - Unreleased development
 
 - Record the owner's closed-source/private policy: no public or third-party use grant, inherited proprietary notice, private frontend package, and unconditional public-packaging refusal with regression tests.

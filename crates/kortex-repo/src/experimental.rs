@@ -292,6 +292,8 @@ fn input_hashes(root: &Path, control: &RequestControl) -> Result<BTreeMap<String
             }
             ![
                 ".git",
+                ".godot",
+                ".import",
                 ".kortex",
                 "node_modules",
                 "target",
