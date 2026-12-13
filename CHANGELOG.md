@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3 - Readable indexing
+
+- Show project, languages, graph totals, parse reuse, verification, diagnostics and elapsed time. Keep --json stable.
+
 ## 0.1.2 - Index and dashboard foundations
 
 - Integrate dashboard preflight, Go production/test separation, ASCII search fast paths and explicit SDK policy checks. Revalidate inventories before publishing.

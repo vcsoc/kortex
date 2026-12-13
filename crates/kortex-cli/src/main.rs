@@ -379,8 +379,10 @@ fn run(cli: Cli) -> Result<()> {
             );
         }
         Command::Index(args) => {
-            let (report, exit) = indexing::run(args, cli.config.as_deref())?;
-            emit(report, output);
+            let (report, exit) = indexing::run(args, cli.config.as_deref(), !output)?;
+            if output {
+                emit(report, true);
+            }
             if exit != 0 {
                 std::process::exit(exit);
             }

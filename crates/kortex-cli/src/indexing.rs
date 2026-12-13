@@ -28,7 +28,8 @@ pub(crate) fn init_index(base: &Path, config_path: Option<&Path>) -> Result<Valu
     }
 }
 
-fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>) -> Result<Value> {
+fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -> Result<Value> {
+    let start = std::time::Instant::now();
     let base = kortex_repo::root(path)?;
     let mut config = Config::load(&base, config_path)?;
     if args.incremental {
@@ -53,6 +54,9 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>) -> Result<Valu
     }
     config.validate()?;
     let root = config.resolved_root(&base)?;
+    if human {
+        eprintln!("Indexing {} ...", root.display().to_string().escape_debug());
+    }
     let r = kortex_indexer::index_at_root(
         &root,
         &config,
@@ -68,22 +72,88 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>) -> Result<Valu
             .iter()
             .map(|f| f.diagnostics.len())
             .sum::<usize>();
+    if human {
+        let s = &r.snapshot;
+        let languages = s
+            .files
+            .iter()
+            .map(|f| f.language.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!("Kortex  |  {}", root.display().to_string().escape_debug());
+        println!(
+            "Languages     {}",
+            if languages.is_empty() {
+                "none"
+            } else {
+                &languages
+            }
+        );
+        println!(
+            "Files         {} ({} parsed, {} reused)",
+            s.files.len(),
+            r.parsed,
+            r.reused
+        );
+        println!(
+            "Graph         {} symbols, {} relationships",
+            s.symbols().count(),
+            s.edges.len()
+        );
+        if args.verify {
+            println!("Verified      file inventory and source hashes");
+        }
+        println!("Diagnostics   {diagnostics}");
+        for d in s
+            .diagnostics
+            .iter()
+            .chain(s.files.iter().flat_map(|f| &f.diagnostics))
+            .take(5)
+        {
+            println!("  - {}", d.escape_debug());
+        }
+        if diagnostics > 5 {
+            println!("  ... {} more", diagnostics - 5);
+        }
+        println!(
+            "{} in {:.2}s",
+            if r.committed {
+                "Index saved"
+            } else {
+                "Dry run - not saved"
+            },
+            start.elapsed().as_secs_f64()
+        );
+    }
     Ok(
         json!({"schema_version":"1.0","repo_id":r.snapshot.repo_id,"generation_id":r.snapshot.generation_id,"committed":r.committed,"files":r.snapshot.files.len(),"symbols":r.snapshot.symbols().count(),"edges":r.snapshot.edges.len(),"parsed":r.parsed,"reused":r.reused,"diagnostic_count":diagnostics,"diagnostics":r.snapshot.diagnostics}),
     )
 }
-pub(crate) fn run(args: IndexArgs, config_path: Option<&Path>) -> Result<(Value, i32)> {
+pub(crate) fn run(
+    args: IndexArgs,
+    config_path: Option<&Path>,
+    human: bool,
+) -> Result<(Value, i32)> {
     let Some(manifest) = args.workspace.as_deref() else {
-        return Ok((one(&args.path, &args, config_path)?, 0));
+        return Ok((one(&args.path, &args, config_path, human)?, 0));
     };
     let roots = kortex_repo::workspace::load(manifest)?;
     let mut items = Vec::new();
     let mut partial = false;
     for root in roots {
-        match one(&root, &args, config_path) {
+        match one(&root, &args, config_path, human) {
             Ok(report) => items.push(json!({"root":root,"result":report})),
             Err(error) => {
                 partial = true;
+                if human {
+                    eprintln!(
+                        "{}: {}",
+                        root.display().to_string().escape_debug(),
+                        error.to_string().escape_debug()
+                    );
+                }
                 items.push(json!({"root":root,"result":kortex_analysis::error_json(&error)}));
             }
         }
