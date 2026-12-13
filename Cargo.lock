@@ -2405,7 +2405,7 @@ dependencies = [
 
 [[package]]
 name = "kortex-analysis"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "jsonschema",
  "kortex-config",
@@ -2429,7 +2429,7 @@ dependencies = [
 
 [[package]]
 name = "kortex-cli"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "clap",
  "clap_complete",
@@ -2453,7 +2453,7 @@ dependencies = [
 
 [[package]]
 name = "kortex-config"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -2468,7 +2468,7 @@ dependencies = [
 
 [[package]]
 name = "kortex-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "blake3",
  "serde",
@@ -2479,7 +2479,7 @@ dependencies = [
 
 [[package]]
 name = "kortex-graph"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "kortex-core",
  "serde",
@@ -2488,7 +2488,7 @@ dependencies = [
 
 [[package]]
 name = "kortex-http"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "axum",
  "futures-util",
@@ -2511,7 +2511,7 @@ dependencies = [
 
 [[package]]
 name = "kortex-indexer"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "kortex-config",
  "kortex-core",
@@ -2526,7 +2526,7 @@ dependencies = [
 
 [[package]]
 name = "kortex-languages"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "kortex-core",
  "serde_json",
@@ -2535,7 +2535,7 @@ dependencies = [
 
 [[package]]
 name = "kortex-mcp"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "kortex-analysis",
  "kortex-config",
@@ -2549,7 +2549,7 @@ dependencies = [
 
 [[package]]
 name = "kortex-parse"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "kortex-core",
  "serde_json",
@@ -2571,7 +2571,7 @@ dependencies = [
 
 [[package]]
 name = "kortex-repo"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "blake3",
  "cap-fs-ext",
@@ -2594,7 +2594,7 @@ dependencies = [
 
 [[package]]
 name = "kortex-search"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "blake3",
  "kortex-config",
@@ -2615,7 +2615,7 @@ dependencies = [
 
 [[package]]
 name = "kortex-storage"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "fs2",
  "kortex-core",
@@ -2632,7 +2632,7 @@ dependencies = [
 
 [[package]]
 name = "kortex-viewer"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "kortex-analysis",
  "kortex-core",

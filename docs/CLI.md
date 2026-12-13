@@ -1,4 +1,6 @@
-# CLI 0.1.0
+# CLI 0.1.5
+
+Use `kortex index . [--verify]` for a human summary, `kortex view [path]` for the [desktop graph](DESKTOP.md), and `kortex setup [--dry-run]` for [agent integrations](HARNESSES.md).
 
 Run `kortex --help` and `kortex COMMAND --help` for the actual Clap contract. Global `--repo PATH|ID`, `--config PATH`, and `--json` work before or after subcommands. Without `--repo`, the nearest indexed current-directory ancestor is used; otherwise a single registered repository can be selected. Multiple registry entries require explicit selection.
 
@@ -31,4 +33,4 @@ Index flags: `--full`/`--incremental`, `--verify` (re-scan inventory), `--dry-ru
 
 `changes --unstaged` (also default) compares worktree to staging; `--staged` compares staging to HEAD; `--base REF [--head REF]` selects revisions. Git is invoked with explicit arguments, external diff/text conversion disabled. Indexed citations may refer to older spans; heed staleness warnings.
 
-Exit codes: 0 success; 2 usage/config; 3 missing repo/index/symbol; 4 ambiguity; 5 explicitly required freshness failure (MCP/API); 6 storage/corruption; 7 partial/limits/content changed; 8 security refusal; 9 timeout/cancellation; 1 unexpected I/O/application failure. Architecture exit 10 is reserved, not shipped. Human output is currently pretty JSON; `--json` is single-line machine output. Watch emits JSON Lines. MCP stdout is protocol-only.
+Exit codes: 0 success; 2 usage/config; 3 missing repo/index/symbol; 4 ambiguity; 5 explicitly required freshness failure (MCP/API); 6 storage/corruption; 7 partial/limits/content changed; 8 security refusal; 9 timeout/cancellation; 1 unexpected I/O/application failure. Architecture violations exit 10. Human output includes summaries or pretty JSON; `--json` is single-line machine output. Watch emits JSON Lines. MCP stdout is protocol-only.

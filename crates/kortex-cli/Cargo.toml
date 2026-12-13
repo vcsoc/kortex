@@ -13,6 +13,7 @@ http = ["dep:kortex-http"]
 [dependencies]
 clap_complete = "4.6"
 ctrlc = "3.5"
+tempfile.workspace = true
 kortex-core.workspace = true
 kortex-config.workspace = true
 kortex-repo.workspace = true
@@ -35,7 +36,6 @@ rusqlite.workspace = true
 jsonschema = { version = "0.33", default-features = false }
 rmcp = { version = "=3.9.0", default-features = false, features = ["client", "transport-child-process"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "process"] }
-tempfile.workspace = true
 
 [lints]
 workspace = true

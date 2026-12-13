@@ -3,6 +3,7 @@ mod http;
 mod indexing;
 mod init;
 mod output;
+mod setup;
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use http::serve_http;
 use kortex_analysis::{ReadService, Service, error_json, resolve_selection};
@@ -85,6 +86,8 @@ enum Command {
     },
     #[command(alias = "analyze")]
     Index(IndexArgs),
+    /// Connect local agent harnesses to Kortex (default: detect installed clients).
+    Setup(setup::Options),
     Watch {
         #[arg(default_value = ".")]
         path: PathBuf,
@@ -418,6 +421,7 @@ fn run(cli: Cli) -> Result<()> {
                 output,
             );
         }
+        Command::Setup(options) => setup::run(options, output)?,
         Command::Index(args) => {
             let (report, exit) = indexing::run(args, cli.config.as_deref(), !output)?;
             if output {

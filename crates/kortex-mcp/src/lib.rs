@@ -71,6 +71,16 @@ pub fn schema(operation: &str) -> Value {
     }
     schema
 }
+/// Native agent adapters use the same input contracts as tools/list.
+pub fn catalog() -> Vec<Value> {
+    OPERATIONS
+        .iter()
+        .map(|op| {
+            let t = tool(op);
+            json!({"name": t.name, "description": t.description, "parameters": t.input_schema})
+        })
+        .collect()
+}
 fn tool(operation: &str) -> Tool {
     let description = match operation {
         "list_repos" => "List local registered repositories and index freshness.",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5 - Agent integrations
+
+- Add kortex setup, a native Pi extension, client-specific MCP configuration and portable stdio discovery.
+
 ## 0.1.4 - Desktop graph viewer
 
 - Open local registered graphs in the Rust/Tauri desktop viewer with kortex view.
