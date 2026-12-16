@@ -21,7 +21,7 @@ pub(crate) fn init_index(base: &Path, config_path: Option<&Path>) -> Result<Valu
                 },
             )?;
             Ok(
-                json!({"status":"created","repo_id":report.snapshot.repo_id,"generation_id":report.snapshot.generation_id,"files":report.snapshot.files.len(),"symbols":report.snapshot.symbols().count(),"diagnostics":report.snapshot.diagnostics}),
+                json!({"status":"created","repo_id":report.snapshot.repo_id,"generation_id":report.snapshot.generation_id,"files":report.snapshot.files.len(),"skipped_files":report.skipped,"partial":report.skipped > 0,"symbols":report.snapshot.symbols().count(),"diagnostics":report.snapshot.diagnostics}),
             )
         }
         Err(error) => Err(error),
@@ -64,6 +64,7 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
             full: args.full,
             dry_run: args.dry_run,
             verify: args.verify,
+            strict_limits: args.strict_limits,
         },
     )?;
     let diagnostics = r.snapshot.diagnostics.len()
@@ -128,7 +129,7 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
         );
     }
     Ok(
-        json!({"schema_version":"1.0","repo_id":r.snapshot.repo_id,"generation_id":r.snapshot.generation_id,"committed":r.committed,"files":r.snapshot.files.len(),"symbols":r.snapshot.symbols().count(),"edges":r.snapshot.edges.len(),"parsed":r.parsed,"reused":r.reused,"diagnostic_count":diagnostics,"diagnostics":r.snapshot.diagnostics}),
+        json!({"schema_version":"1.0","repo_id":r.snapshot.repo_id,"generation_id":r.snapshot.generation_id,"committed":r.committed,"files":r.snapshot.files.len(),"symbols":r.snapshot.symbols().count(),"edges":r.snapshot.edges.len(),"parsed":r.parsed,"reused":r.reused,"skipped_files":r.skipped,"partial":r.skipped > 0,"diagnostic_count":diagnostics,"diagnostics":r.snapshot.diagnostics}),
     )
 }
 pub(crate) fn run(

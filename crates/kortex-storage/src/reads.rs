@@ -25,9 +25,20 @@ pub struct SnapshotMetadata {
     pub file_count: usize,
     pub symbol_count: usize,
     pub edge_count: usize,
+    /// Exact per-file diagnostic count; `None` for metadata written before it was recorded.
+    #[serde(default)]
+    pub parser_diagnostic_count: Option<usize>,
+    /// Files excluded from the graph by resource limits (kortex_core::SKIPPED_DIAGNOSTIC).
+    #[serde(default)]
+    pub skipped_files: usize,
+    /// First `STATUS_DIAGNOSTIC_SAMPLE` per-file diagnostics as `path: diagnostic`.
+    #[serde(default)]
+    pub parser_diagnostics_sample: Vec<String>,
 }
+/// Diagnostic sample size shared by status responses and recorded metadata.
+pub const STATUS_DIAGNOSTIC_SAMPLE: usize = 100;
 impl SnapshotMetadata {
-    pub(crate) fn from_snapshot(s: &Snapshot) -> Self {
+    pub fn from_snapshot(s: &Snapshot) -> Self {
         Self {
             repo_id: s.repo_id.clone(),
             root: s.root.clone(),
@@ -40,6 +51,26 @@ impl SnapshotMetadata {
             file_count: s.files.len(),
             symbol_count: s.symbols().count(),
             edge_count: s.edges.len(),
+            parser_diagnostic_count: Some(s.files.iter().map(|f| f.diagnostics.len()).sum()),
+            skipped_files: s
+                .files
+                .iter()
+                .filter(|f| {
+                    f.diagnostics
+                        .iter()
+                        .any(|d| d.starts_with(kortex_core::SKIPPED_DIAGNOSTIC))
+                })
+                .count(),
+            parser_diagnostics_sample: s
+                .files
+                .iter()
+                .flat_map(|f| {
+                    f.diagnostics
+                        .iter()
+                        .map(move |d| format!("{}: {d}", f.path))
+                })
+                .take(STATUS_DIAGNOSTIC_SAMPLE)
+                .collect(),
         }
     }
 }

@@ -33,6 +33,23 @@ use std::{
 
 // Unsupported non-source files are routinely skipped; every other discovery
 // diagnostic may indicate that source evidence is missing.
+/// Status payload from recorded generation metadata: exact counts, bounded diagnostic samples.
+/// `integrity` is `None` when the bounded quick check was deferred by its time budget.
+pub(crate) fn status_data(
+    meta: &kortex_storage::SnapshotMetadata,
+    integrity: Option<String>,
+) -> Value {
+    let (integrity, check) = match integrity {
+        Some(result) => (result, "quick"),
+        None => (
+            "deferred: run `kortex doctor` for a full check".to_owned(),
+            "deferred",
+        ),
+    };
+    let sample = kortex_storage::STATUS_DIAGNOSTIC_SAMPLE;
+    let parser_count = meta.parser_diagnostic_count.unwrap_or_default();
+    json!({"root":meta.root,"files":meta.file_count,"skipped_files":meta.skipped_files,"symbols":meta.symbol_count,"edges":meta.edge_count,"git_head":meta.git_head,"diagnostics":meta.diagnostics.iter().take(sample).collect::<Vec<_>>(),"diagnostic_count":meta.diagnostics.len(),"parser_diagnostics":meta.parser_diagnostics_sample,"parser_diagnostic_count":parser_count,"diagnostics_truncated":meta.diagnostics.len() > sample || parser_count > sample,"integrity":integrity,"integrity_check":check})
+}
 fn discovery_diagnostic_is_partial(diagnostic: &str) -> bool {
     !diagnostic.ends_with(": unsupported language")
 }
@@ -520,9 +537,10 @@ impl Service {
         let mut truncated = false;
         let mut next_cursor = None;
         let data = match operation {
-            "status" => {
-                json!({"root":self.snapshot.root,"files":self.snapshot.files.len(),"symbols":self.snapshot.symbols().count(),"edges":self.snapshot.edges.len(),"git_head":self.snapshot.git_head,"diagnostics":self.snapshot.diagnostics,"parser_diagnostics":self.snapshot.files.iter().flat_map(|f|&f.diagnostics).collect::<Vec<_>>(),"integrity":self.store.integrity()?})
-            }
+            "status" => status_data(
+                &kortex_storage::SnapshotMetadata::from_snapshot(&self.snapshot),
+                Some(self.store.quick_integrity()?),
+            ),
             "files" => {
                 let limit = number(args, "limit", 20)?;
                 let offset = contracts::cursor_offset(self, operation, args)?;

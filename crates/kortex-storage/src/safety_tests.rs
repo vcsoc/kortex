@@ -347,3 +347,62 @@ fn symlinked_index_directory_refuses_both_readers_and_writers() {
         assert!(!outside.path().join("index.db").exists());
     }
 }
+
+#[test]
+fn quick_integrity_detects_row_loss_from_recorded_metadata() {
+    for corruption in [
+        "DELETE FROM edges",
+        "DELETE FROM nodes",
+        "DELETE FROM files",
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let mut store = Store::open(d.path(), true).unwrap();
+        let lock = store.writer_lock().unwrap();
+        store.commit(&snapshot("good", "oldneedle"), &lock).unwrap();
+        assert_eq!(store.quick_integrity().unwrap(), "ok");
+        store
+            .conn
+            .execute_batch(&format!("PRAGMA foreign_keys=OFF; {corruption}"))
+            .unwrap();
+        assert_eq!(
+            store.quick_integrity().unwrap_err().code,
+            "CORRUPT_INDEX",
+            "{corruption}"
+        );
+    }
+}
+
+#[test]
+fn bounded_quick_integrity_defers_or_completes_but_never_guesses() {
+    let d = tempfile::tempdir().unwrap();
+    let mut store = Store::open(d.path(), true).unwrap();
+    let lock = store.writer_lock().unwrap();
+    store.commit(&snapshot("good", "oldneedle"), &lock).unwrap();
+    let generous = store
+        .quick_integrity_within(std::time::Duration::from_secs(30))
+        .unwrap();
+    assert_eq!(generous.as_deref(), Some("ok"));
+    // An exhausted budget races the check: either it finished ("ok") or it was deferred.
+    for _ in 0..20 {
+        let outcome = store
+            .quick_integrity_within(std::time::Duration::ZERO)
+            .unwrap();
+        assert!(
+            matches!(outcome.as_deref(), None | Some("ok")),
+            "{outcome:?}"
+        );
+    }
+    // The connection remains usable after an interrupt.
+    assert_eq!(store.quick_integrity().unwrap(), "ok");
+    store
+        .conn
+        .execute_batch("PRAGMA foreign_keys=OFF; DELETE FROM edges")
+        .unwrap();
+    assert_eq!(
+        store
+            .quick_integrity_within(std::time::Duration::from_secs(30))
+            .unwrap_err()
+            .code,
+        "CORRUPT_INDEX"
+    );
+}

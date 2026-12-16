@@ -7,8 +7,8 @@ mod publication;
 mod reads;
 pub use reads::{
     FileDiagnosticPresence, FileInventoryEntry, MetadataSource, OrderedEdge, OrderedEdgePage,
-    QueryCandidateFilter, QueryCandidateInventory, ReadPage, ReadSession, SnapshotMetadata,
-    SymbolFilter, SymbolInventoryEntry,
+    QueryCandidateFilter, QueryCandidateInventory, ReadPage, ReadSession, STATUS_DIAGNOSTIC_SAMPLE,
+    SnapshotMetadata, SymbolFilter, SymbolInventoryEntry,
 };
 #[cfg(test)]
 #[path = "placement_tests.rs"]
@@ -165,11 +165,37 @@ impl Store {
         acquire_writer(&self.directory)
     }
     pub fn load(&self) -> Result<Snapshot> {
-        let raw:Option<String>=self.conn.query_row("SELECT g.snapshot FROM index_state s JOIN generations g ON g.id=s.active_generation_id WHERE g.status='committed'",[],|r|r.get(0)).optional().map_err(db_error)?;
+        let raw:Option<(String,String)>=self.conn.query_row("SELECT g.id,g.snapshot FROM index_state s JOIN generations g ON g.id=s.active_generation_id WHERE g.status='committed'",[],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?;
+        let corrupt = |e: serde_json::Error| Error::new("CORRUPT_INDEX", e.to_string(), 6);
         match raw {
-            Some(s) => {
-                serde_json::from_str(&s).map_err(|e| Error::new("CORRUPT_INDEX", e.to_string(), 6))
+            // An empty inline snapshot marks a chunked large snapshot.
+            Some((generation, s)) if s.is_empty() => {
+                let mut statement = self
+                    .conn
+                    .prepare("SELECT seq,data FROM generation_snapshot_chunks WHERE generation_id=?1 ORDER BY seq")
+                    .map_err(|_| Error::new("CORRUPT_INDEX", "snapshot chunks missing", 6))?;
+                let mut rows = statement.query([&generation]).map_err(db_error)?;
+                let mut bytes = Vec::new();
+                let mut expected = 0i64;
+                while let Some(row) = rows.next().map_err(db_error)? {
+                    let seq: i64 = row.get(0).map_err(db_error)?;
+                    if seq != expected {
+                        return Err(Error::new(
+                            "CORRUPT_INDEX",
+                            "snapshot chunk sequence gap",
+                            6,
+                        ));
+                    }
+                    expected += 1;
+                    let chunk: Vec<u8> = row.get(1).map_err(db_error)?;
+                    bytes.extend_from_slice(&chunk);
+                }
+                if bytes.is_empty() {
+                    return Err(Error::new("CORRUPT_INDEX", "snapshot chunks missing", 6));
+                }
+                serde_json::from_slice(&bytes).map_err(corrupt)
             }
+            Some((_, s)) => serde_json::from_str(&s).map_err(corrupt),
             None => Err(Error::new("INDEX_NOT_FOUND", "no committed generation", 3)),
         }
     }
@@ -199,26 +225,100 @@ impl Store {
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(db_error)
     }
+    /// Full SQLite integrity check, foreign keys, row counts and FTS identities (`doctor`).
     pub fn integrity(&self) -> Result<String> {
+        self.check_integrity(true)
+    }
+    /// Bounded-cost check for routine status on multi-gigabyte indexes: SQLite
+    /// `quick_check`, a single active state and active-generation row counts. Foreign-key
+    /// and FTS identity cross-checks (random reads over every edge/node) are left to doctor.
+    pub fn quick_integrity(&self) -> Result<String> {
+        self.check_integrity(false)
+    }
+    /// `quick_integrity` bounded by `budget`. Returns `None` when the budget elapsed first
+    /// (the check is interrupted and nothing is concluded), never a guessed result.
+    pub fn quick_integrity_within(&self, budget: std::time::Duration) -> Result<Option<String>> {
+        let handle = self.conn.get_interrupt_handle();
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let timer = std::thread::spawn(move || {
+            if wait.recv_timeout(budget) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                handle.interrupt();
+                true
+            } else {
+                false
+            }
+        });
+        let result = self.check_integrity(false);
+        let _ = done.send(());
+        let interrupted = timer.join().unwrap_or(true);
+        match result {
+            Err(error) if interrupted && error.message.contains("interrupt") => Ok(None),
+            // A late interrupt can land after the check completed; the result stands.
+            result => result.map(Some),
+        }
+    }
+    /// Active generation identity and expected row counts. The full check always decodes
+    /// the committed snapshot (detecting its corruption); the quick check uses recorded
+    /// metadata when present, avoiding deserialization of a multi-gigabyte snapshot.
+    fn expected_counts(&self, full: bool) -> Result<(String, usize, usize, usize)> {
+        let recorded: Option<String> = if full {
+            None
+        } else {
+            self
+            .conn
+            .query_row(
+                "SELECT m.metadata_json FROM index_state s JOIN generation_metadata m ON m.generation_id=s.active_generation_id",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .or_else(|e| match e {
+                // Indexes written before metadata projections have no such table.
+                rusqlite::Error::SqliteFailure(_, Some(ref m)) if m.contains("no such table") => Ok(None),
+                e => Err(e),
+            })
+            .map_err(db_error)?
+        };
+        if let Some(raw) = recorded {
+            let m: SnapshotMetadata = serde_json::from_str(&raw)
+                .map_err(|e| Error::new("CORRUPT_INDEX", e.to_string(), 6))?;
+            return Ok((m.generation_id, m.file_count, m.symbol_count, m.edge_count));
+        }
+        let snapshot = self.load()?;
+        Ok((
+            snapshot.generation_id.clone(),
+            snapshot.files.len(),
+            snapshot.symbols().count(),
+            snapshot.edges.len(),
+        ))
+    }
+    fn check_integrity(&self, full: bool) -> Result<String> {
+        let pragma = if full {
+            "PRAGMA integrity_check"
+        } else {
+            "PRAGMA quick_check"
+        };
         let physical: String = self
             .conn
-            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .query_row(pragma, [], |r| r.get(0))
             .map_err(db_error)?;
         if physical != "ok" {
             return Ok(physical);
         }
-        let broken_foreign_key = self
-            .conn
-            .prepare("PRAGMA foreign_key_check")
-            .map_err(db_error)?
-            .exists([])
-            .map_err(db_error)?;
-        if broken_foreign_key {
-            return Err(Error::new(
-                "CORRUPT_INDEX",
-                "foreign key integrity failure",
-                6,
-            ));
+        if full {
+            let broken_foreign_key = self
+                .conn
+                .prepare("PRAGMA foreign_key_check")
+                .map_err(db_error)?
+                .exists([])
+                .map_err(db_error)?;
+            if broken_foreign_key {
+                return Err(Error::new(
+                    "CORRUPT_INDEX",
+                    "foreign key integrity failure",
+                    6,
+                ));
+            }
         }
         let states: i64 = self
             .conn
@@ -234,22 +334,27 @@ impl Store {
                 6,
             ));
         }
-        let snapshot = self.load()?;
-        for (table, expected) in [
-            ("files", snapshot.files.len()),
-            ("nodes", snapshot.symbols().count()),
-            ("edges", snapshot.edges.len()),
-            ("symbol_fts", snapshot.symbols().count()),
-        ] {
+        let (generation, files, symbols, edges) = self.expected_counts(full)?;
+        let tables: &[(&str, usize)] = if full {
+            &[
+                ("files", files),
+                ("nodes", symbols),
+                ("edges", edges),
+                ("symbol_fts", symbols),
+            ]
+        } else {
+            &[("files", files), ("nodes", symbols), ("edges", edges)]
+        };
+        for (table, expected) in tables {
             let actual: i64 = self
                 .conn
                 .query_row(
                     &format!("SELECT count(*) FROM {table} WHERE generation_id=?1"),
-                    [&snapshot.generation_id],
+                    [&generation],
                     |r| r.get(0),
                 )
                 .map_err(db_error)?;
-            if actual != expected as i64 {
+            if actual != *expected as i64 {
                 return Err(Error::new(
                     "CORRUPT_INDEX",
                     format!("active generation {table} count differs from committed snapshot"),
@@ -257,10 +362,13 @@ impl Store {
                 ));
             }
         }
+        if !full {
+            return Ok(physical);
+        }
         // FTS identity fields are UNINDEXED. A correlated NOT EXISTS scanned the
         // entire FTS table for each node (quadratic at reference scale). Materialize
         // the identity set once; NULLs cannot mask a missing identity with NOT IN.
-        let missing: i64 = self.conn.query_row("SELECT count(*) FROM nodes n WHERE n.generation_id=?1 AND (n.id IS NULL OR n.id NOT IN(SELECT symbol_id FROM symbol_fts WHERE generation_id=?1 AND symbol_id IS NOT NULL))", [&snapshot.generation_id], |r| r.get(0)).map_err(db_error)?;
+        let missing: i64 = self.conn.query_row("SELECT count(*) FROM nodes n WHERE n.generation_id=?1 AND (n.id IS NULL OR n.id NOT IN(SELECT symbol_id FROM symbol_fts WHERE generation_id=?1 AND symbol_id IS NOT NULL))", [&generation], |r| r.get(0)).map_err(db_error)?;
         if missing != 0 {
             return Err(Error::new(
                 "CORRUPT_INDEX",
@@ -286,6 +394,23 @@ fn acquire_writer(directory: &Path) -> Result<WriterLock> {
         directory: directory.to_owned(),
     })
 }
+/// Snapshots larger than this are stored as ordered chunks of at most this size, below
+/// SQLite's ~1 GB per-value limit. Smaller snapshots keep the original inline format.
+pub(crate) const SNAPSHOT_CHUNK_BYTES: usize = 256 * 1024 * 1024;
+#[cfg(test)]
+thread_local! {
+    /// Test-only override so real commits exercise chunking without gigabyte fixtures.
+    pub(crate) static TEST_SNAPSHOT_CHUNK_BYTES: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+}
+pub(crate) fn snapshot_chunk_bytes() -> usize {
+    #[cfg(test)]
+    if let Some(n) = TEST_SNAPSHOT_CHUNK_BYTES.with(|c| c.get()) {
+        return n;
+    }
+    SNAPSHOT_CHUNK_BYTES
+}
+pub(crate) const SNAPSHOT_CHUNKS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS generation_snapshot_chunks(generation_id TEXT NOT NULL REFERENCES generations(id) ON DELETE CASCADE,seq INTEGER NOT NULL,data BLOB NOT NULL,PRIMARY KEY(generation_id,seq));";
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS repositories(id TEXT PRIMARY KEY,root TEXT NOT NULL,created_at TEXT NOT NULL);

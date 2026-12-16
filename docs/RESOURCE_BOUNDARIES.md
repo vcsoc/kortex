@@ -7,22 +7,29 @@ Implemented aggregate/resolution/AST-admission slice; full resource acceptance r
 - Add `Config.index.resources: ResourceLimits`, a defaulted strict TOML table. Existing configuration remains valid. Limits affect admission, not semantics: they are excluded from the semantic config fingerprint, including at defaults. Changing limits does not invalidate immutable cached facts; reused facts must be charged again.
 - Add `kortex_languages::resolve_bounded_with_context(snapshot, context, limits) -> Result<Vec<Edge>>` and `ResolutionLimits`. Production indexer uses this API. Existing `resolve` and `resolve_with_context` remain trusted, unbounded compatibility oracles; callers accepting untrusted repositories must not use them.
 - Add `kortex_parse::parse_bounded` with per-file AST admission limits. Native parser allocation still occurs before AST admission; parse timeouts are cooperative, not allocator limits. Existing `parse` remains the compatibility API.
-- A resource refusal is `kortex_core::Error` code `RESOURCE_LIMIT`, exit 9, with dimension/limit/attempted count. It aborts the entire attempt before publication and registration, never truncates candidates/facts, changes ambiguous calls to exact, or reports a false unresolved success.
+- A resource refusal is `kortex_core::Error` code `RESOURCE_LIMIT`, exit 9, with dimension/limit/attempted count. With `strict_limits` (`kortex index --strict-limits`) it aborts the entire attempt before publication and registration, never truncates candidates/facts, changes ambiguous calls to exact, or reports a false unresolved success.
+- Default (non-strict) policy, so `kortex init`/`index`/`watch` succeed on any repository: files are admitted sequentially in a deterministic priority order (primary source, then tests/examples, then vendored/generated code; path order within a class), independent of worker count. A file whose own facts are refused, or that no longer fits the aggregate parsed budget, is excluded whole: it keeps only path, language, size and content hash plus a `resource budget: file not indexed: <reason>` diagnostic. Later smaller files may still be admitted. If relationship resolution is refused, roughly 10% of admitted parsed bytes are shed from the lowest-priority end and resolution retries (at most 32 attempts). A snapshot diagnostic records the excluded count, results report `partial: true`, and freshness remains exact because excluded files keep their hashes. Excluded files are never reused as cached facts, so a roomier budget restores them. Facts are never partially extracted or truncated; no limit was raised.
 - User config, explicit config and environment are trusted policy inputs, subject to hard validation ceilings. Repository `.kortex.toml` may only lower each inherited resource limit. The default limits below are also the validation ceilings in this implementation: raising a cap needs an explicit reviewed policy/code change, not untrusted repository input.
 
 ## Implemented Default Limits (Also Hard Ceilings)
 
 | Dimension | Limit | Meaning |
 | --- | ---: | --- |
-| aggregate symbols | 500,000 | all parsed file symbols, including file nodes |
-| aggregate references | 1,000,000 | immutable parsed reference sites |
-| aggregate imports | 250,000 | parsed imports, plus transformed alias imports charged separately in resolution |
-| aggregate parsed JSON bytes | 512 MiB | exact serialized ParsedFile bytes, including attributes, strings and diagnostics |
-| emitted edges | 2,000,000 | pre-dedup edge emissions, including derived edges and overrides |
-| candidate memberships | 2,000,000 | unique viable targets examined per reference/override, including singleton targets; summed across references |
-| resolved edge JSON bytes | 512 MiB | exact serialized edge bytes, before dedup |
+| aggregate symbols | 2,000,000 | all parsed file symbols, including file nodes |
+| aggregate references | 4,000,000 | immutable parsed reference sites |
+| aggregate imports | 1,000,000 | parsed imports, plus transformed alias imports charged separately in resolution |
+| aggregate parsed JSON bytes | 2 GiB | exact serialized ParsedFile bytes, including attributes, strings and diagnostics |
+| emitted edges | 8,000,000 | pre-dedup edge emissions, including derived edges and overrides |
+| candidate memberships | 8,000,000 | unique viable targets examined per reference/override, including singleton targets; summed across references |
+| resolved edge JSON bytes | 2 GiB | exact serialized edge bytes, before dedup |
 | per-file AST nodes | 250,000 | all named and unnamed nodes admitted before fact extraction |
 | per-file AST depth | 192 | fail closed before recursive extraction/depth truncation |
+
+Ceilings were raised 4x from the original 500k/1M/250k/512 MiB/2M/2M/512 MiB after a measured private 4,094-file / 55 MiB Rust+TypeScript repository (301,471 symbols, 1,621,455 edges) exceeded both 512 MiB byte budgets. It now indexes completely: fresh `kortex init` 60 s, 4.8 GB peak RSS, 6.2 GB index database; `status` about 2.5 s warm, `doctor` about 20 s (local macOS, Apple silicon, 48 GB RAM). A repository saturating every budget is expected near 6-7 GB RSS; beyond the ceilings indexing is partial, never refused.
+
+Committed snapshots larger than 256 MiB are stored as ordered 256 MiB BLOB chunks in `generation_snapshot_chunks` (an empty inline `generations.snapshot` is the marker), because SQLite refuses single values above ~1 GB. Smaller snapshots keep the original inline format. A missing or out-of-sequence chunk is CORRUPT_INDEX, never a truncated snapshot. Older binaries cannot read chunked indexes; rebuild with them if downgrading.
+
+`status` serves recorded generation metadata (exact counts, bounded diagnostic samples) without decoding the snapshot, and runs a bounded quick integrity check (SQLite `quick_check`, single active state, active row counts) within half the remaining request deadline; if the budget elapses the check is interrupted and reported as `integrity_check: "deferred"`. `doctor` always runs the full check (integrity_check, foreign keys, snapshot decode, row counts, FTS identities) without a request deadline.
 
 These are explicit resource-policy ceilings, NOT an invented 2 GB acceptance threshold. The real reference fixture has 100,000 functions / 110,000 symbols / 320,000 edges, leaving 4.5x symbol and 6.25x edge-count headroom. Byte and reference headroom must be checked against actual fixture measurements by the parent; the limits do not prove a heap/RSS maximum or reference performance acceptance. Candidate memberships bound quadratic repeated candidate output independent of small source size: the parent's 80/80 and 160/160 real Go fixtures yielded 6,400 and 25,600 memberships respectively.
 

@@ -119,7 +119,24 @@ impl Store {
             params![snapshot.repo_id, snapshot.root],
         )
         .map_err(db_error)?;
-        tx.execute("INSERT INTO generations(id,repo_id,status,git_head,config_hash,grammar_hash,started_at,snapshot) VALUES(?1,?2,'building',?3,?4,?5,datetime('now'),?6)", params![snapshot.generation_id,snapshot.repo_id,snapshot.git_head,snapshot.config_hash,snapshot.grammar_hash,raw]).map_err(db_error)?;
+        // SQLite refuses any single value above ~1 GB. Large snapshots are stored as ordered
+        // BLOB chunks with an empty inline marker; ordinary snapshots keep the inline format.
+        let chunk_bytes = crate::snapshot_chunk_bytes();
+        let chunked = raw.len() > chunk_bytes;
+        let inline = if chunked { "" } else { raw.as_str() };
+        tx.execute("INSERT INTO generations(id,repo_id,status,git_head,config_hash,grammar_hash,started_at,snapshot) VALUES(?1,?2,'building',?3,?4,?5,datetime('now'),?6)", params![snapshot.generation_id,snapshot.repo_id,snapshot.git_head,snapshot.config_hash,snapshot.grammar_hash,inline]).map_err(db_error)?;
+        if chunked {
+            tx.execute_batch(crate::SNAPSHOT_CHUNKS_SCHEMA)
+                .map_err(db_error)?;
+            let mut insert = tx
+                .prepare("INSERT INTO generation_snapshot_chunks(generation_id,seq,data) VALUES(?1,?2,?3)")
+                .map_err(db_error)?;
+            for (seq, chunk) in raw.as_bytes().chunks(chunk_bytes).enumerate() {
+                insert
+                    .execute(params![snapshot.generation_id, seq as i64, chunk])
+                    .map_err(db_error)?;
+            }
+        }
         // SQLite has copied the bound snapshot; do not retain its large second representation
         // throughout every row insertion and prior-generation cleanup.
         drop(raw);

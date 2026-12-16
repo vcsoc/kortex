@@ -295,6 +295,12 @@ impl ReadService {
         if let Some(eager) = self.eager.get() {
             return eager.execute_with_control(operation, args, control);
         }
+        if operation == "status"
+            && self.metadata.parser_diagnostic_count.is_some()
+            && let Some(response) = self.projected_status(args, control)?
+        {
+            return Ok(response);
+        }
         if operation != "query" {
             return self
                 .materialize(control)?
@@ -362,6 +368,54 @@ impl ReadService {
                 .materialize(&control)?
                 .execute_with_control(operation, args, &control),
         }
+    }
+    /// Status from recorded generation metadata, without deserializing the full snapshot.
+    /// Returns None for legacy projections, which fall back to explicit materialization.
+    fn projected_status(&self, args: &Value, control: &RequestControl) -> Result<Option<Value>> {
+        let context = CursorContext {
+            repo_id: &self.metadata.repo_id,
+            generation_id: &self.metadata.generation_id,
+            config: &self.config,
+        };
+        let (started, control) = execution::prepare(&context, "status", args, control)?;
+        self.with_store(|store| {
+            let session = store.read_session()?;
+            if session.query_scope_source()? == MetadataSource::LegacySnapshot {
+                return Ok(None);
+            }
+            let freshness = self.projected_freshness(&session, &control)?;
+            control.check()?;
+            if args.get("require_fresh").and_then(Value::as_bool) == Some(true)
+                && freshness != "fresh"
+            {
+                return Err(Error::new("STALE_INDEX", "reindex before querying", 5));
+            }
+            // Leave half of the remaining deadline for the rest of the response. On a cold
+            // multi-gigabyte index the check is deferred to `doctor` instead of timing out.
+            let integrity = store.quick_integrity_within(control.remaining() / 2)?;
+            control.check()?;
+            let indexed_partial = self.metadata.parser_diagnostic_count.unwrap_or_default() > 0
+                || self
+                    .metadata
+                    .diagnostics
+                    .iter()
+                    .any(|s| super::discovery_diagnostic_is_partial(s));
+            execution::finish(
+                &context,
+                "status",
+                args,
+                execution::ResponseParts {
+                    started,
+                    freshness,
+                    indexed_partial,
+                    truncated: false,
+                    next_cursor: None,
+                    data: super::status_data(&self.metadata, integrity),
+                },
+                &control,
+            )
+            .map(Some)
+        })
     }
     /// Explicit SDK compatibility conversion, consuming this SAME pinned Store.
     pub fn into_eager(self, control: &RequestControl) -> Result<Service> {

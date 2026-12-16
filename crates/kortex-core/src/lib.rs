@@ -153,6 +153,9 @@ impl Snapshot {
     }
 }
 pub const PARSER_VERSION: &str = "tree-sitter-0.25-kortex-7";
+/// Diagnostic prefix for a discovered file excluded from the index by resource limits.
+/// Such files keep path and content hash (exact freshness) but carry no facts.
+pub const SKIPPED_DIAGNOSTIC: &str = "resource budget: file not indexed";
 
 #[cfg(test)]
 mod tests {

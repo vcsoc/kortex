@@ -9,7 +9,7 @@ Run `kortex --help` and `kortex COMMAND --help` for the actual Clap contract. Gl
 | init [path] | Create default TOML and versioned `AGENTS.md` instructions if absent, then build a verified index if no committed index exists; never change Git ignore files |
 | index/analyze [path] | Discover, parse/cache, resolve and atomically commit |
 | watch [path] | Native events, default 500 ms debounce, two-second reconciliation; Ctrl-C shutdown |
-| status [path], doctor | Freshness, graph counts, diagnostics and SQLite integrity |
+| status [path], doctor | Freshness, graph counts, `skipped_files`, exact diagnostic counts with the first 100 diagnostics of each kind, and SQLite integrity (`status`: quick check bounded by the request deadline, reported as `deferred` if it cannot finish; `doctor`: full check, not deadline-bounded) |
 | doctor --repair | Full rebuild of readable index; corruption recovery is manual |
 | repos list | Registered repositories, paths, generations and freshness |
 | repos remove ID | Unregister; `--delete-index --yes` deletes validated index DB files only |
@@ -29,7 +29,7 @@ Run `kortex --help` and `kortex COMMAND --help` for the actual Clap contract. Gl
 
 Selectors: symbol ID, exact qualified name, name (ambiguous names error), `path:name`, or `path:line`. Coordinates are 1-based UTF-8 bytes. No rename or source editing operation exists.
 
-Index flags: `--full`/`--incremental`, `--verify` (re-scan inventory), `--dry-run` (no index/registry write), `--index-only` (normal behavior, no post-index remote work), `--include`, `--exclude`, `--include-hidden`, `--follow-symlinks`, `--max-file-size`, `--max-files`, `--languages rust,python,typescript,javascript,go`. Default exclusions cannot be overridden to scan `.git`/`.kortex`/build/vendor caches. Changing discovery flags changes the config fingerprint; use a persistent TOML config for consistent freshness checks.
+Index flags: `--full`/`--incremental`, `--verify` (re-scan inventory), `--strict-limits` (fail on any resource limit instead of excluding files that do not fit; by default excluded files are reported via `skipped_files`, `partial` and a diagnostic, see RESOURCE_BOUNDARIES.md), `--dry-run` (no index/registry write), `--index-only` (normal behavior, no post-index remote work), `--include`, `--exclude`, `--include-hidden`, `--follow-symlinks`, `--max-file-size`, `--max-files`, `--languages rust,python,typescript,javascript,go`. Default exclusions cannot be overridden to scan `.git`/`.kortex`/build/vendor caches. Changing discovery flags changes the config fingerprint; use a persistent TOML config for consistent freshness checks.
 
 `changes --unstaged` (also default) compares worktree to staging; `--staged` compares staging to HEAD; `--base REF [--head REF]` selects revisions. Git is invoked with explicit arguments, external diff/text conversion disabled. Indexed citations may refer to older spans; heed staleness warnings.
 

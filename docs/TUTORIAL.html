@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kortex tutorial — using every feature</title>
+<style>
+:root{--bg:#f7f5ef;--panel:#fff;--ink:#182b27;--muted:#5b6b66;--accent:#1f7a68;--accent2:#ba6239;--code:#172b27;--codeink:#f1f7ec;--line:#e2ddd0;--nav:#10221e;--navink:#cfe3dc}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1715;--panel:#15211e;--ink:#e6efe9;--muted:#9db2aa;--line:#26352f;--code:#0a1210;--nav:#0a1210}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:1rem}
+body{margin:0;font:16px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+nav{position:fixed;inset:0 auto 0 0;width:270px;background:var(--nav);color:var(--navink);overflow-y:auto;padding:1.4rem 0 2rem}
+nav .brand{padding:0 1.4rem 1rem;border-bottom:1px solid #ffffff1a;margin-bottom:.6rem}
+nav .brand b{font-size:1.35rem;color:#fff;letter-spacing:.02em}
+nav .brand small{display:block;color:#8fb0a5;font-size:.8rem}
+nav h4{margin:1rem 1.4rem .3rem;font-size:.7rem;text-transform:uppercase;letter-spacing:.12em;color:#7f9e94}
+nav a{display:block;padding:.28rem 1.4rem;color:var(--navink);text-decoration:none;font-size:.92rem;border-left:3px solid transparent}
+nav a:hover{background:#ffffff0d;color:#fff}
+nav a.active{border-left-color:var(--accent2);background:#ffffff12;color:#fff}
+#menu{display:none}
+main{margin-left:270px;padding:2.5rem 3rem 6rem;max-width:62rem}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:1.6rem 2rem;margin:0 0 1.6rem}
+h1{font-size:2.1rem;margin:.2rem 0 .4rem}
+h2{margin:0 0 .6rem;font-size:1.45rem;display:flex;align-items:center;gap:.6rem}
+h2 .tag{font-size:.7rem;font-weight:600;padding:.1rem .5rem;border-radius:99px;background:var(--accent);color:#fff;text-transform:uppercase;letter-spacing:.06em}
+h2 .tag.p1{background:var(--accent2)}
+h3{margin:1.2rem 0 .4rem;font-size:1.05rem}
+p.lead{font-size:1.1rem;color:var(--muted);margin-top:0}
+a{color:var(--accent)}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:#1f7a6814;padding:.05rem .3rem;border-radius:4px}
+pre{position:relative;background:var(--code);color:var(--codeink);padding:1rem 1.1rem;border-radius:8px;overflow:auto;font-size:.88rem;line-height:1.5}
+pre code{background:none;padding:0;font-size:inherit}
+pre .c{color:#8fb0a5}
+button.copy{position:absolute;top:.45rem;right:.45rem;font:600 .72rem system-ui;background:#ffffff1f;color:#fff;border:0;border-radius:5px;padding:.25rem .55rem;cursor:pointer;opacity:.7}
+button.copy:hover{opacity:1}
+aside{border-left:4px solid var(--accent2);padding:.5rem 1rem;background:#ba623914;border-radius:0 8px 8px 0;margin:1rem 0}
+aside.tip{border-color:var(--accent);background:#1f7a6814}
+table{border-collapse:collapse;width:100%;font-size:.92rem;margin:.6rem 0}
+th,td{text-align:left;padding:.4rem .6rem;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600}
+.steps{counter-reset:s;list-style:none;padding:0}
+.steps li{counter-increment:s;position:relative;padding-left:2.3rem;margin:.6rem 0}
+.steps li::before{content:counter(s);position:absolute;left:0;top:.05rem;width:1.6rem;height:1.6rem;border-radius:50%;background:var(--accent);color:#fff;font-size:.85rem;font-weight:700;display:grid;place-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.8rem;margin:1rem 0}
+.card{border:1px solid var(--line);border-radius:10px;padding:.8rem 1rem}
+.card b{display:block;margin-bottom:.2rem}
+.card span{color:var(--muted);font-size:.9rem}
+footer{color:var(--muted);font-size:.85rem;text-align:center}
+@media (max-width:860px){
+  nav{transform:translateX(-100%);transition:transform .2s;z-index:10}
+  nav.open{transform:none}
+  #menu{display:block;position:fixed;top:.8rem;left:.8rem;z-index:11;background:var(--nav);color:#fff;border:0;border-radius:8px;padding:.5rem .8rem;font-size:1rem}
+  main{margin-left:0;padding:4rem 1rem 4rem}
+  section{padding:1.2rem}
+}
+</style>
+</head>
+<body>
+<button id="menu" aria-controls="nav" aria-expanded="false">☰ Menu</button>
+<nav id="nav" aria-label="Tutorial sections">
+  <div class="brand"><b>Kortex</b><small>Feature tutorial · v0.1.0 (development)</small></div>
+  <h4>Start</h4>
+  <a href="#intro">Introduction</a>
+  <a href="#build">Build &amp; install</a>
+  <a href="#selectors">Repos &amp; selectors</a>
+  <h4>Set up an index</h4>
+  <a href="#init">init</a>
+  <a href="#index">index / analyze</a>
+  <a href="#workspace">Workspaces</a>
+  <a href="#watch">watch</a>
+  <a href="#status">status &amp; doctor</a>
+  <a href="#repos">repos</a>
+  <h4>Explore code</h4>
+  <a href="#query">query</a>
+  <a href="#context">context</a>
+  <a href="#impact">impact</a>
+  <a href="#trace">trace</a>
+  <a href="#graph">graph</a>
+  <a href="#changes">changes</a>
+  <a href="#routes">routes</a>
+  <a href="#check">check (architecture rules)</a>
+  <h4>Integrate</h4>
+  <a href="#mcp">MCP server for AI agents</a>
+  <a href="#explorer">Web explorer</a>
+  <a href="#agent">Agent workflow</a>
+  <h4>Reference</h4>
+  <a href="#config">Configuration</a>
+  <a href="#global">Global flags</a>
+  <a href="#languages">Languages</a>
+  <a href="#exit">Exit codes</a>
+  <a href="#trouble">Troubleshooting</a>
+  <a href="#misc">completion, config, version</a>
+</nav>
+
+<main>
+<section id="intro">
+  <h1>Kortex tutorial</h1>
+  <p class="lead">Understand the code. Trace the connections. Change with confidence.</p>
+  <p>Kortex is a local-first code intelligence engine written in Rust. It parses your repository with Tree-sitter, stores a <strong>knowledge graph</strong> of symbols and relationships in a local SQLite database, and lets you query it from the CLI, a read-only MCP server for AI agents, or an optional local web explorer.</p>
+  <div class="grid">
+    <div class="card"><b>🔎 Find</b><span><code>query</code>, <code>context</code></span></div>
+    <div class="card"><b>🧭 Relate</b><span><code>impact</code>, <code>trace</code>, <code>graph</code></span></div>
+    <div class="card"><b>🧪 Review</b><span><code>changes</code>, <code>routes</code>, <code>check</code></span></div>
+    <div class="card"><b>🤖 Integrate</b><span><code>mcp</code>, <code>serve</code>, explorer</span></div>
+  </div>
+  <aside><strong>Private development software.</strong> Kortex is proprietary and not a production release. Indexing never runs your code, needs no account or model, and works offline. The index holds data derived from your source, so keep <code>.kortex/</code> private. A missing graph edge does <em>not</em> prove there is no dependency; always check findings against the source.</aside>
+</section>
+
+<section id="build">
+  <h2>Build &amp; install</h2>
+  <p>Prerequisites: Rust 1.99.1, a native C compiler (needed for SQLite and Tree-sitter) and Git on your PATH. The first build may download crates. After that, indexing is fully offline.</p>
+<pre><code>cargo build --release --locked -p kortex-cli
+./target/release/kortex version --json
+./target/release/kortex --help</code></pre>
+  <p>On Windows, use <code>target\release\kortex.exe</code>. In the rest of this guide, <code>kortex</code> stands for the path to the binary you built.</p>
+  <h3>Try it on the bundled fixture</h3>
+  <p>Copy the fixture outside this checkout. Otherwise Kortex finds the enclosing Git root and indexes that instead.</p>
+<pre><code>demo=$(mktemp -d)
+cp -R fixtures/polyglot/. "$demo/"
+kortex index "$demo" --verify --json
+kortex --repo "$demo" query py_check --json</code></pre>
+</section>
+
+<section id="selectors">
+  <h2>Choosing a repository &amp; selecting symbols</h2>
+  <h3>Repository selection</h3>
+  <p>The global <code>--repo PATH|ID</code> flag can go before or after the subcommand. If you omit it, Kortex uses the nearest indexed ancestor of the current directory. If that fails and only one repository is registered, it uses that one. When several are registered, pass <code>--repo</code> explicitly.</p>
+  <h3>Symbol selectors</h3>
+  <table>
+    <tr><th>Form</th><th>Example</th></tr>
+    <tr><td>Name (errors if ambiguous)</td><td><code>check</code></td></tr>
+    <tr><td>Path + name</td><td><code>src/auth.py:check</code></td></tr>
+    <tr><td>Path + line (1-based)</td><td><code>src/auth.py:42</code></td></tr>
+    <tr><td>Exact qualified name</td><td>the <code>qualified_name</code> returned by <code>query</code></td></tr>
+    <tr><td>Symbol ID</td><td>the <code>id</code> field returned by <code>query</code></td></tr>
+  </table>
+  <aside class="tip">If you get <code>AMBIGUOUS_SYMBOL</code>, run <code>query</code> first, then use the <code>path:name</code> form or the exact ID. Kortex never guesses a target.</aside>
+  <p>Add <code>--json</code> for compact, single-line machine output. Without it, output is pretty-printed JSON.</p>
+</section>
+
+<section id="init">
+  <h2>init <span class="tag">setup</span></h2>
+  <p>This is the one-step setup for a new project.</p>
+<pre><code>kortex init /path/to/project</code></pre>
+  <ol class="steps">
+    <li>Creates a default <code>.kortex.toml</code> if none exists.</li>
+    <li>Adds a versioned Kortex instruction section to <code>AGENTS.md</code> without touching any other content. To replace an older section it asks for interactive confirmation, and only <code>y</code> or <code>yes</code> counts.</li>
+    <li>Builds a verified index if the selected configuration has no committed one yet. An existing index is left as it is.</li>
+  </ol>
+  <aside class="tip"><strong>Very large repositories just work.</strong> If a repository exceeds Kortex's memory-safety limits, <code>init</code> still succeeds. It indexes as much as fits, starting with primary source, then tests and examples, then vendored and generated code. Files left out keep their identity and are listed with a <code>resource budget: file not indexed</code> diagnostic. The output reports <code>"partial": true</code> and <code>skipped_files</code>, and query results are marked partial. To choose what gets indexed, add <code>repository.exclude</code> patterns.</aside>
+  <p><code>init</code> never edits <code>.gitignore</code>, never configures an MCP client and does not refresh an existing index. Use <code>index --verify</code> to refresh.</p>
+</section>
+
+<section id="index">
+  <h2>index <small>(alias: analyze)</small> <span class="tag">setup</span></h2>
+  <p>Finds files, parses them (reusing cached results), resolves relationships across files and commits a new <em>generation</em> atomically. Readers always see a consistent snapshot.</p>
+<pre><code>kortex index /path/to/project --verify --json      <span class="c"># normal refresh</span>
+kortex index . --full                              <span class="c"># full rebuild, ignore cache</span>
+kortex index . --dry-run                           <span class="c"># no index/registry writes</span>
+kortex index . --languages rust,python --exclude "**/generated/**"</code></pre>
+  <table>
+    <tr><th>Flag</th><th>Purpose</th></tr>
+    <tr><td><code>--full</code> / <code>--incremental</code></td><td>Rebuild everything, or reuse cached facts (default)</td></tr>
+    <tr><td><code>--verify</code></td><td>Re-scan the file inventory before committing</td></tr>
+    <tr><td><code>--dry-run</code></td><td>Report what would happen without writing</td></tr>
+    <tr><td><code>--include</code> / <code>--exclude</code></td><td>Glob filters (repeatable)</td></tr>
+    <tr><td><code>--include-hidden</code>, <code>--follow-symlinks</code></td><td>Opt into hidden files and symlinks</td></tr>
+    <tr><td><code>--max-file-size</code>, <code>--max-files</code></td><td>Discovery limits</td></tr>
+    <tr><td><code>--languages</code></td><td>Comma-separated parser list</td></tr>
+    <tr><td><code>--strict-limits</code></td><td>Fail if the repository exceeds resource limits, instead of indexing what fits</td></tr>
+  </table>
+  <aside class="tip">Changing discovery flags changes the config fingerprint, and the index then shows as stale. To keep runs consistent, put persistent settings in <code>.kortex.toml</code>. Default exclusions (<code>.git</code>, <code>.kortex</code>, build/vendor caches) cannot be overridden.</aside>
+</section>
+
+<section id="workspace">
+  <h2>Workspaces <span class="tag p1">multi-repo</span></h2>
+  <p>To index several repositories in one run, write a version-1 manifest. Relative paths resolve from the manifest's own location. Globs are not expanded and no commands run.</p>
+<pre><code><span class="c"># workspace.toml</span>
+schema_version = 1
+repositories = ["services/api", "/abs/path/to/web"]</code></pre>
+<pre><code>kortex index --workspace workspace.toml --verify --json</code></pre>
+</section>
+
+<section id="watch">
+  <h2>watch <span class="tag">setup</span></h2>
+  <p>Keeps the index fresh while you edit. It listens for native file events (edits, atomic saves, renames and deletions), batches them with a debounce (500 ms by default) and runs a reconciliation pass every two seconds. Output is JSON Lines. Stop it with Ctrl-C.</p>
+<pre><code>kortex watch /path/to/project --debounce-ms 750</code></pre>
+</section>
+
+<section id="status">
+  <h2>status &amp; doctor <span class="tag">health</span></h2>
+<pre><code>kortex --repo /path/to/project status --json    <span class="c"># freshness + graph counts</span>
+kortex --repo /path/to/project doctor --json    <span class="c"># diagnostics + SQLite integrity</span>
+kortex --repo /path/to/project doctor --repair  <span class="c"># full rebuild of a readable index</span></code></pre>
+  <p><code>status</code> marks an index <strong>stale</strong> when the file inventory, hashes, Git HEAD, config or parser fingerprint has changed. <code>doctor --repair</code> does not overwrite a corrupt or newer-format database. Recovery from those is manual; see <a href="#trouble">Troubleshooting</a>.</p>
+</section>
+
+<section id="repos">
+  <h2>repos <span class="tag">registry</span></h2>
+  <p>Each indexed repository is recorded in a per-user registry.</p>
+<pre><code>kortex repos list --json
+kortex repos remove REPO_ID                           <span class="c"># unregister only</span>
+kortex repos remove REPO_ID --delete-index --yes      <span class="c"># also delete index DB files</span></code></pre>
+  <p>Deletion first validates ownership and then removes only the index DB, WAL and SHM files. Source files and configuration are never touched.</p>
+</section>
+
+<section id="query">
+  <h2>query <span class="tag">find</span></h2>
+  <p>Ranks results from exact name matches, prefix matches, path matches and SQLite FTS5 keyword search.</p>
+<pre><code>kortex --repo . query authenticate --json
+kortex --repo . query session --kind function --language python --path-prefix src/auth --limit 50</code></pre>
+  <p>Results are paginated. Pass the returned <code>--cursor</code> to get the next page. Cursors are tied to the index generation, so a stale cursor is rejected rather than silently resumed.</p>
+</section>
+
+<section id="context">
+  <h2>context <span class="tag">find</span></h2>
+  <p>Gives a 360° view of one symbol: its declaration with a source citation, owner, incoming and outgoing calls, and the tests that call it directly.</p>
+<pre><code>kortex --repo . context src/auth.py:check --json</code></pre>
+  <p>Citations use 1-based UTF-8 byte coordinates from the indexed generation. If you have edited the file since indexing, re-index before you rely on the line numbers.</p>
+</section>
+
+<section id="impact">
+  <h2>impact <span class="tag">relate</span></h2>
+  <p>Shows what could break if you change a symbol. It walks a bounded dependency traversal:</p>
+<pre><code>kortex --repo . impact src/auth.py:check --direction upstream --depth 3 --json
+kortex --repo . impact src/auth.py:check --direction downstream
+kortex --repo . impact src/auth.py:check --direction both --depth 5</code></pre>
+  <table>
+    <tr><th>Direction</th><th>Meaning</th></tr>
+    <tr><td><code>upstream</code> (default)</td><td>Callers and dependents, i.e. who is affected by this symbol</td></tr>
+    <tr><td><code>downstream</code></td><td>What this symbol itself depends on</td></tr>
+    <tr><td><code>both</code></td><td>Both directions</td></tr>
+  </table>
+  <p>Depth can be 0 to 10. The risk rating is a heuristic. Watch for <code>partial</code> and <code>truncated</code> flags in the output.</p>
+</section>
+
+<section id="trace">
+  <h2>trace <span class="tag">relate</span></h2>
+  <p>Finds the shortest directed dependency path between two symbols. If no path exists within the limits, it reports none. It never invents one.</p>
+<pre><code>kortex --repo . trace --from py_entry --to py_check --depth 10 --json</code></pre>
+</section>
+
+<section id="graph">
+  <h2>graph <span class="tag">relate</span></h2>
+  <p>Exports the neighbourhood around a symbol, in both directions and within limits, with evidence for each edge. It is for visualising one part of the code, not the whole repository.</p>
+<pre><code>kortex --repo . graph src/auth.py:check --depth 2 --format json
+kortex --repo . graph src/auth.py:check --format dot &gt; auth.dot &amp;&amp; dot -Tsvg auth.dot -o auth.svg
+kortex --repo . graph src/auth.py:check --format graphml &gt; auth.graphml</code></pre>
+  <p>Formats: <code>json</code>, <code>dot</code> (Graphviz) and <code>graphml</code> (yEd, Gephi).</p>
+</section>
+
+<section id="changes">
+  <h2>changes <span class="tag">review</span></h2>
+  <p>Maps Git diff hunks to the indexed symbols they touch, then lists the dependents that are likely affected. It is ideal before a commit or during a review.</p>
+<pre><code>kortex --repo . changes --unstaged --json          <span class="c"># worktree vs index (default)</span>
+kortex --repo . changes --staged --json            <span class="c"># staging vs HEAD</span>
+kortex --repo . changes --base main --head HEAD    <span class="c"># between revisions</span></code></pre>
+  <p>Git runs with explicit arguments. Hooks, external diff tools and text conversion are disabled, and reads are capped at 5 s and 8 MiB. A hunk that matches no symbol does <em>not</em> mean the change has no impact.</p>
+</section>
+
+<section id="routes">
+  <h2>routes <span class="tag p1">preview</span></h2>
+  <p>Finds HTTP routes declared in framework code (FastAPI, Flask and Express) along with their handlers, consumers, tests and, optionally, a bounded set of related execution processes.</p>
+<pre><code>kortex --repo . routes --json
+kortex --repo . routes --framework fastapi --path-prefix /api --include-processes --limit 50</code></pre>
+  <p>Coverage is incomplete: only routes with clear framework evidence are reported.</p>
+</section>
+
+<section id="check">
+  <h2>check — architecture rules <span class="tag p1">preview</span></h2>
+  <p>Checks layering rules you pass inline against the indexed dependency edges. A proven violation exits with code <strong>10</strong>, which makes this command usable as a CI gate.</p>
+<pre><code>kortex --repo . check --json --rules-json '{
+  "rules_version": "1.0",
+  "max_violations": 100,
+  "rules": [{
+    "id": "ui-must-not-call-db",
+    "kind": "forbid_dependency",
+    "from": {"path": "src/ui",  "kinds": ["function"]},
+    "to":   {"path": "src/db",  "kinds": ["function"]},
+    "edge_kinds": ["CALLS", "IMPORTS"],
+    "max_depth": 2
+  }]
+}'</code></pre>
+  <ul>
+    <li><code>kind</code>: only <code>forbid_dependency</code> is currently supported.</li>
+    <li><code>path</code>: a relative, normalised repository path (no <code>..</code>, leading <code>/</code> or glob characters).</li>
+    <li><code>edge_kinds</code> default: <code>CALLS, IMPORTS, REFERENCES, DEPENDS_ON, INHERITS, IMPLEMENTS, USES_TYPE</code>. <code>max_depth</code> defaults to 1.</li>
+  </ul>
+  <p>Each violation includes the evidence path. A clean result is not proof of compliance, because unresolved edges are not checked.</p>
+</section>
+
+<section id="mcp">
+  <h2>MCP server for AI agents <span class="tag">integrate</span></h2>
+  <p>Exposes Kortex over stdio as a <strong>read-only</strong> Model Context Protocol server. Index the repository with the CLI first.</p>
+<pre><code>kortex --repo /abs/path/to/project mcp
+<span class="c"># equivalent:</span>
+kortex --repo /abs/path/to/project serve --mcp stdio</code></pre>
+  <p>Add Kortex as a stdio server in your agent client. Use that client's own documented format; the example below is only illustrative:</p>
+<pre><code>{"mcpServers":{"kortex":{"command":"/abs/path/to/kortex","args":["--repo","/abs/path/to/project","mcp"]}}}</code></pre>
+  <h3>Tools</h3>
+  <table>
+    <tr><th>Tool</th><th>Use</th></tr>
+    <tr><td><code>kortex_list_repos</code>, <code>kortex_status</code></td><td>Select a repo, check freshness and integrity</td></tr>
+    <tr><td><code>kortex_query</code>, <code>kortex_context</code></td><td>Find symbols and their cited context</td></tr>
+    <tr><td><code>kortex_impact</code>, <code>kortex_trace</code></td><td>Blast radius and dependency paths</td></tr>
+    <tr><td><code>kortex_changes</code>, <code>kortex_graph</code></td><td>Diff-to-symbol mapping and graph neighbourhoods</td></tr>
+    <tr><td><code>kortex_routes</code>, <code>kortex_check</code></td><td>Route discovery and architecture rules</td></tr>
+  </table>
+  <p><strong>Resources:</strong> <code>kortex://repositories</code>, <code>kortex://schema</code> and <code>kortex://status</code>.</p>
+  <p>Limits: 64 KiB input lines, 4 concurrent workers, a 10 s deadline and capped response sizes. The server cannot index, edit files or run shell or SQL commands.</p>
+</section>
+
+<section id="explorer">
+  <h2>Web explorer <span class="tag p1">optional</span></h2>
+  <p>A private browser UI for browsing indexed files, search results, symbol details and graph neighbourhoods. It needs a build with the HTTP feature enabled and a prebuilt <code>web/dist</code>.</p>
+<pre><code><span class="c"># build time</span>
+cargo build -p kortex-cli --features http
+(cd web &amp;&amp; npm ci --ignore-scripts &amp;&amp; npm run build)
+
+<span class="c"># run time</span>
+kortex repos list --json                           <span class="c"># get REPO_ID</span>
+export KORTEX_HTTP_TOKEN="$(openssl rand -hex 32)"
+kortex serve --auth-token-env KORTEX_HTTP_TOKEN \
+             --allow-repo REPO_ID \
+             --web-assets /abs/path/to/web/dist</code></pre>
+  <p>Open <code>http://127.0.0.1:7337</code> and paste the token. The token is held only in memory. Keyboard shortcuts: <kbd>/</kbd> focuses search, <kbd>Esc</kbd> cancels pending requests, and the arrow keys switch tabs. Graphs show 1–200 traversal nodes and can be exported as SVG, PNG or JSON.</p>
+  <aside>A bearer token is always required, even on loopback. Serving static assets is refused on any non-loopback address. Do not put tokens in URLs, files or command-line arguments.</aside>
+</section>
+
+<section id="agent">
+  <h2>Recommended agent workflow</h2>
+  <ol class="steps">
+    <li><strong>Check freshness:</strong> <code>status</code>, then <code>index --verify</code> if the index is stale.</li>
+    <li><strong>Locate:</strong> <code>query</code>, then <code>context</code> on the exact symbol. Read the real source.</li>
+    <li><strong>Assess:</strong> <code>impact --direction upstream</code> before editing. Use <code>trace</code> for a specific question.</li>
+    <li><strong>Edit and test</strong> using the project's own checks.</li>
+    <li><strong>Verify:</strong> re-index, then compare <code>changes --unstaged</code> (or <code>--staged</code>) with <code>git diff</code>.</li>
+    <li><strong>Report</strong> the evidence along with any partial, truncated or stale results.</li>
+  </ol>
+  <p>The full guide is in <a href="AI_AGENT_GUIDE.md">AI_AGENT_GUIDE.md</a>.</p>
+</section>
+
+<section id="config">
+  <h2>Configuration</h2>
+  <p>Precedence: index CLI flags &gt; environment &gt; <code>--config</code> or repo <code>.kortex.toml</code> &gt; user config &gt; defaults. Unknown fields are rejected.</p>
+<pre><code>schema_version = 1
+[repository]
+include_hidden = false
+follow_symlinks = false
+max_file_size_bytes = 2097152
+max_files = 100000
+exclude = ["**/generated/**"]
+languages = ["rust", "python", "typescript", "javascript", "go"]
+[index]
+mode = "incremental"
+workers = 0              <span class="c"># 0 = auto (≤ 8)</span>
+watch_debounce_ms = 500
+[analysis]
+default_depth = 3
+max_depth = 10
+max_nodes = 500
+query_timeout_ms = 10000
+[search]
+backend = "sqlite_fts5"
+embeddings = "disabled"
+[mcp]
+read_only = true
+max_response_bytes = 262144</code></pre>
+  <p>Environment overrides use nested names, for example <code>KORTEX_ANALYSIS__MAX_NODES=100</code> or <code>KORTEX_INDEX__WORKERS=2</code>. <code>KORTEX_REGISTRY</code> moves the user registry.</p>
+<pre><code>kortex config show       <span class="c"># effective settings</span>
+kortex config validate
+kortex config path       <span class="c"># config + registry locations</span></code></pre>
+</section>
+
+<section id="global">
+  <h2>Global flags</h2>
+  <table>
+    <tr><th>Flag</th><th>Effect</th></tr>
+    <tr><td><code>--repo PATH|ID</code></td><td>Select the repository</td></tr>
+    <tr><td><code>--config PATH</code></td><td>Use an explicit config file</td></tr>
+    <tr><td><code>--json</code></td><td>Single-line machine output</td></tr>
+    <tr><td><code>--require-fresh</code></td><td>Fail (exit 5) if the index is stale</td></tr>
+    <tr><td><code>--generation-id ID</code></td><td>Pin the query to a specific committed generation</td></tr>
+    <tr><td><code>--timeout-ms N</code></td><td>Per-request deadline (1–10000)</td></tr>
+    <tr><td><code>--max-nodes N</code>, <code>--max-response-bytes N</code></td><td>Tighter result budgets</td></tr>
+  </table>
+</section>
+
+<section id="languages">
+  <h2>Languages</h2>
+  <table>
+    <tr><th>Family</th><th>Extensions</th><th>Status</th></tr>
+    <tr><td>Rust</td><td>rs</td><td>Core (default)</td></tr>
+    <tr><td>Python</td><td>py, pyi</td><td>Core (default)</td></tr>
+    <tr><td>TypeScript / JavaScript</td><td>ts, tsx, js, jsx, mjs, cjs</td><td>Core (default)</td></tr>
+    <tr><td>Go</td><td>go</td><td>Core (default)</td></tr>
+    <tr><td>Java, C#, C, C++, Ruby, PHP</td><td>java, cs, c/h, cpp/hpp…, rb, php</td><td>Extended providers, still in development</td></tr>
+  </table>
+  <p>Kortex extracts declarations, imports, direct calls, references and named type uses. Type, trait and receiver inference is incomplete, and dynamic dispatch is left unresolved rather than guessed. See <a href="LANGUAGE_SUPPORT.md">LANGUAGE_SUPPORT.md</a>.</p>
+</section>
+
+<section id="exit">
+  <h2>Exit codes</h2>
+  <table>
+    <tr><th>Code</th><th>Meaning</th></tr>
+    <tr><td>0</td><td>Success</td></tr>
+    <tr><td>1</td><td>Unexpected I/O or application failure</td></tr>
+    <tr><td>2</td><td>Usage or configuration error</td></tr>
+    <tr><td>3</td><td>Missing repository, index or symbol</td></tr>
+    <tr><td>4</td><td>Ambiguous selector</td></tr>
+    <tr><td>5</td><td>Freshness requirement failed</td></tr>
+    <tr><td>6</td><td>Storage error or corruption</td></tr>
+    <tr><td>7</td><td>Partial result, limit hit or content changed</td></tr>
+    <tr><td>8</td><td>Refused for security reasons</td></tr>
+    <tr><td>9</td><td>Timeout or cancellation</td></tr>
+    <tr><td>10</td><td>Architecture rule violation (<code>check</code>)</td></tr>
+  </table>
+</section>
+
+<section id="trouble">
+  <h2>Troubleshooting</h2>
+  <table>
+    <tr><th>Symptom</th><th>Fix</th></tr>
+    <tr><td><code>INDEX_NOT_FOUND</code></td><td>Pass an absolute <code>--repo</code> and run <code>kortex index /root --verify</code></td></tr>
+    <tr><td><code>AMBIGUOUS_SYMBOL</code></td><td><code>query</code> first, then use <code>path:name</code> or the symbol ID</td></tr>
+    <tr><td>stale</td><td>Re-index with the same persistent config</td></tr>
+    <tr><td><code>WRITER_BUSY</code></td><td>Another indexer holds the lock. Wait for it to finish; never delete the lock file</td></tr>
+    <tr><td><code>FILES_CHANGED</code></td><td>Files were edited during indexing. Retry, or use <code>watch</code></td></tr>
+    <tr><td>Corrupt or newer index</td><td>Stop Kortex, back up <code>.kortex/</code>, move it aside, then run <code>index --full --verify</code></td></tr>
+    <tr><td>MCP will not start</td><td>Index first, and use an absolute binary path and <code>--repo</code></td></tr>
+  </table>
+</section>
+
+<section id="misc">
+  <h2>completion, config &amp; version</h2>
+<pre><code>kortex completion zsh &gt; ~/.zfunc/_kortex     <span class="c"># bash | zsh | fish | powershell | elvish</span>
+kortex version --json
+kortex COMMAND --help                        <span class="c"># authoritative per-command contract</span></code></pre>
+</section>
+
+<footer>Kortex · proprietary and private · this page works offline with no remote assets</footer>
+</main>
+
+<script>
+// Copy buttons
+document.querySelectorAll('pre').forEach(pre => {
+  const b = document.createElement('button');
+  b.className = 'copy'; b.type = 'button'; b.textContent = 'Copy';
+  b.addEventListener('click', async () => {
+    const text = pre.querySelector('code').innerText.split('\n')
+      .map(l => l.replace(/\s+#\s.*$/, '')).join('\n').trim();
+    try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; }
+    catch { b.textContent = 'Select & copy'; }
+    setTimeout(() => b.textContent = 'Copy', 1400);
+  });
+  pre.appendChild(b);
+});
+// Scroll-spy
+const links = [...document.querySelectorAll('nav a')];
+const byId = Object.fromEntries(links.map(a => [a.hash.slice(1), a]));
+const spy = new IntersectionObserver(entries => {
+  entries.forEach(e => {
+    if (e.isIntersecting) {
+      links.forEach(a => a.classList.remove('active'));
+      const a = byId[e.target.id];
+      if (a) { a.classList.add('active'); a.scrollIntoView({block: 'nearest'}); }
+    }
+  });
+}, {rootMargin: '-10% 0px -80% 0px'});
+document.querySelectorAll('main section').forEach(s => spy.observe(s));
+// Mobile menu
+const nav = document.getElementById('nav'), menu = document.getElementById('menu');
+menu.addEventListener('click', () => {
+  const open = nav.classList.toggle('open');
+  menu.setAttribute('aria-expanded', open);
+});
+links.forEach(a => a.addEventListener('click', () => {
+  nav.classList.remove('open'); menu.setAttribute('aria-expanded', false);
+}));
+</script>
+</body>
+</html>

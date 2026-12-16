@@ -33,7 +33,9 @@ impl<'a> Admission<'a> {
             ..kortex_parse::OutputLimits::default()
         }
     }
-    pub(super) fn admit(&self, file: &ParsedFile) -> Result<()> {
+    /// Reserve a file's facts against the aggregate budget and return its exact JSON bytes.
+    /// A refusal leaves every counter unchanged, so a later smaller file may still be admitted.
+    pub(super) fn admit(&self, file: &ParsedFile) -> Result<usize> {
         if file.diagnostics.iter().any(|d| {
             matches!(
                 d.as_str(),
@@ -92,7 +94,7 @@ impl<'a> Admission<'a> {
             imports,
             bytes: usage.bytes + bytes,
         };
-        Ok(())
+        Ok(bytes)
     }
 }
 

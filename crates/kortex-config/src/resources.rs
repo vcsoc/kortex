@@ -15,16 +15,20 @@ pub struct ResourceLimits {
     pub max_file_ast_nodes: usize,
     pub max_file_ast_depth: usize,
 }
+// Sized so a ~55 MiB / 4,100-file polyglot repository (300k symbols, 1.6M edges, about
+// 1.8 GiB of serialized facts and edges, 2.8 GB peak RSS) indexes completely with ~2x
+// headroom, while a repository saturating every budget stays near 6-7 GB RSS. Larger
+// repositories are indexed partially (lowest-priority files excluded), never refused.
 impl Default for ResourceLimits {
     fn default() -> Self {
         Self {
-            max_symbols: 500_000,
-            max_references: 1_000_000,
-            max_imports: 250_000,
-            max_parsed_bytes: 512 * 1024 * 1024,
-            max_edges: 2_000_000,
-            max_candidate_memberships: 2_000_000,
-            max_edge_bytes: 512 * 1024 * 1024,
+            max_symbols: 2_000_000,
+            max_references: 4_000_000,
+            max_imports: 1_000_000,
+            max_parsed_bytes: 2 * 1024 * 1024 * 1024,
+            max_edges: 8_000_000,
+            max_candidate_memberships: 8_000_000,
+            max_edge_bytes: 2 * 1024 * 1024 * 1024,
             max_file_ast_nodes: 250_000,
             max_file_ast_depth: 192,
         }

@@ -63,6 +63,9 @@ struct IndexArgs {
     dry_run: bool,
     #[arg(long)]
     verify: bool,
+    /// Fail on any resource limit instead of excluding files that do not fit (partial index).
+    #[arg(long)]
+    strict_limits: bool,
     #[arg(long)]
     include_hidden: bool,
     #[arg(long)]
@@ -479,7 +482,7 @@ fn run(cli: Cli) -> Result<()> {
                     ) {
                         Ok(r) => {
                             emit(
-                                json!({"generation_id":r.snapshot.generation_id,"parsed":r.parsed,"reused":r.reused}),
+                                json!({"generation_id":r.snapshot.generation_id,"parsed":r.parsed,"reused":r.reused,"skipped_files":r.skipped,"partial":r.skipped > 0}),
                                 output,
                             );
                         }
@@ -600,12 +603,18 @@ fn run(cli: Cli) -> Result<()> {
                     &kortex_indexer::Options {
                         full: true,
                         verify: true,
-                        dry_run: false,
+                        ..Default::default()
                     },
                 )?;
             }
-            let service = Service::open_at_root(&root, c)?;
+            // Status from recorded metadata within the normal request deadline, then the
+            // full integrity check, which is explicit diagnosis and not request-bounded.
+            let service = ReadService::open_at_root(&root, c.clone())?;
             let mut status = service.execute("status", &json!({}))?;
+            drop(service);
+            let store = Store::open_with_storage(&root, &c.index.storage, false)?;
+            status["data"]["integrity"] = json!(store.integrity()?);
+            status["data"]["integrity_check"] = json!("full");
             if let Some(preservation) = preservation {
                 status["repair"] = preservation;
             }

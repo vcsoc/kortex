@@ -95,3 +95,82 @@ fn refuses_symlink_without_touching_target() {
     assert!(!init(dir.path()).status.success());
     assert_eq!(fs::read_to_string(outside.path()).unwrap(), "outside");
 }
+
+#[test]
+fn init_succeeds_on_repository_exceeding_resource_limits_with_partial_fresh_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a_small.py"), "def small():\n    return 1\n").unwrap();
+    let big: String = (0..300)
+        .map(|i| format!("def f{i}():\n    return small()\n"))
+        .collect();
+    fs::write(root.join("b_big.py"), big).unwrap();
+    // A deliberately small (downward-only) budget stands in for a very large repository.
+    fs::write(
+        root.join(".kortex.toml"),
+        "schema_version = 1\n[index.resources]\nmax_parsed_bytes = 20000\n",
+    )
+    .unwrap();
+    let output = init(&root);
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["config_status"], "existing");
+    assert_eq!(result["index"]["status"], "created");
+    assert_eq!(result["index"]["partial"], true);
+    assert_eq!(result["index"]["skipped_files"], 1);
+    let query = Command::new(env!("CARGO_BIN_EXE_kortex"))
+        .args(["--repo"])
+        .arg(&root)
+        .args(["query", "small", "--json"])
+        .env("KORTEX_REGISTRY", root.join("registry/registry.db"))
+        .output()
+        .unwrap();
+    assert!(query.status.success());
+    let query: serde_json::Value = serde_json::from_slice(&query.stdout).unwrap();
+    // The excluded file keeps its hash, so the index is fresh, but results are partial.
+    assert_eq!(query["index_status"], "fresh");
+    assert_eq!(query["partial"], true);
+    assert!(
+        query["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["symbol"]["file_path"] == "a_small.py")
+    );
+    let run = |command: &str| -> serde_json::Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_kortex"))
+            .args(["--repo"])
+            .arg(&root)
+            .args([command, "--json"])
+            .env("KORTEX_REGISTRY", root.join("registry/registry.db"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{command}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let status = run("status");
+    assert_eq!(status["index_status"], "fresh");
+    assert_eq!(status["data"]["skipped_files"], 1);
+    assert_eq!(status["data"]["integrity_check"], "quick");
+    assert!(
+        status["data"]["diagnostics"][0]
+            .as_str()
+            .unwrap()
+            .contains("1 of 2 files were excluded")
+    );
+    assert!(
+        status["data"]["parser_diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d.as_str().unwrap().starts_with("b_big.py: resource budget"))
+    );
+    let doctor = run("doctor");
+    assert_eq!(doctor["data"]["integrity"], "ok");
+    assert_eq!(doctor["data"]["integrity_check"], "full");
+}

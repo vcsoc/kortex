@@ -1,7 +1,7 @@
 //! Full/incremental indexing with cached facts and atomic generation publication.
 mod resources;
 use kortex_config::Config;
-use kortex_core::{Error, PARSER_VERSION, Result, Snapshot, id, public_path};
+use kortex_core::{Error, PARSER_VERSION, ParsedFile, Result, Snapshot, id, public_path};
 use kortex_storage::Store;
 use rayon::prelude::*;
 use std::{
@@ -9,17 +9,113 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub use kortex_core::SKIPPED_DIAGNOSTIC;
+/// Bounded number of relationship-resolution retries after shedding low-priority files.
+const MAX_RESOLUTION_ATTEMPTS: usize = 32;
+
 #[derive(Default)]
 pub struct Options {
     pub full: bool,
     pub dry_run: bool,
     pub verify: bool,
+    /// Fail the whole index on any resource limit instead of excluding the files that do
+    /// not fit. The default excludes them deterministically and reports a partial index.
+    pub strict_limits: bool,
 }
 pub struct Report {
     pub snapshot: Snapshot,
     pub parsed: usize,
     pub reused: usize,
     pub committed: bool,
+    /// Discovered files excluded from the graph because resource limits were reached.
+    pub skipped: usize,
+}
+
+/// Admission priority: primary source first, then tests/examples, then vendored or
+/// generated code. Lower ranks are admitted first and shed last. Path order breaks ties.
+pub fn admission_rank(path: &str) -> u8 {
+    let lower = path.to_ascii_lowercase();
+    let segments: Vec<&str> = lower.split('/').collect();
+    let (directories, name) = segments.split_at(segments.len().saturating_sub(1));
+    let name = name.first().copied().unwrap_or_default();
+    let vendored = directories.iter().any(|s| {
+        matches!(
+            *s,
+            "vendor"
+                | "vendored"
+                | "third_party"
+                | "third-party"
+                | "thirdparty"
+                | "external"
+                | "extern"
+                | "deps"
+                | "generated"
+                | "__generated__"
+                | "gen"
+                | "testdata"
+                | "fixtures"
+                | "__fixtures__"
+                | "__snapshots__"
+                | "__mocks__"
+        )
+    }) || [
+        ".min.",
+        ".generated.",
+        ".g.",
+        "_pb2.",
+        ".pb.",
+        "_generated.",
+    ]
+    .iter()
+    .any(|marker| name.contains(marker));
+    if vendored {
+        return 2;
+    }
+    let tests = directories.iter().any(|s| {
+        matches!(
+            *s,
+            "test"
+                | "tests"
+                | "__tests__"
+                | "spec"
+                | "specs"
+                | "e2e"
+                | "testing"
+                | "bench"
+                | "benches"
+                | "benchmarks"
+                | "examples"
+                | "mocks"
+        )
+    }) || name.starts_with("test_")
+        || ["_test.", "_tests.", ".test.", ".spec.", "_spec."]
+            .iter()
+            .any(|marker| name.contains(marker));
+    u8::from(tests)
+}
+
+fn skipped_file(file: &ParsedFile, reason: &str) -> ParsedFile {
+    ParsedFile {
+        path: file.path.clone(),
+        language: file.language.clone(),
+        content_hash: file.content_hash.clone(),
+        size_bytes: file.size_bytes,
+        symbols: vec![],
+        references: vec![],
+        imports: vec![],
+        import_scopes: vec![],
+        import_spans: vec![],
+        diagnostics: vec![format!("{SKIPPED_DIAGNOSTIC}: {reason}")],
+    }
+}
+fn is_skipped(file: &ParsedFile) -> bool {
+    file.diagnostics
+        .iter()
+        .any(|d| d.starts_with(SKIPPED_DIAGNOSTIC))
+}
+enum Work<'a> {
+    Cached(&'a ParsedFile),
+    Parsed(Box<ParsedFile>),
 }
 pub fn index(path: &Path, config: &Config, options: &Options) -> Result<Report> {
     config.validate()?;
@@ -106,7 +202,13 @@ fn index_selected(
                 && o.repo_id == repo_id
         })
         .into_iter()
-        .flat_map(|o| o.files.iter().map(|f| (f.path.as_str(), f)))
+        // Previously excluded files are never reused as facts: retry them every run.
+        .flat_map(|o| {
+            o.files
+                .iter()
+                .filter(|f| !is_skipped(f))
+                .map(|f| (f.path.as_str(), f))
+        })
         .collect();
     let cpus = std::thread::available_parallelism()
         .map(usize::from)
@@ -129,35 +231,90 @@ fn index_selected(
         max_ast_nodes: config.index.resources.max_file_ast_nodes,
         max_ast_depth: config.index.resources.max_file_ast_depth,
     };
-    let facts: Vec<_> = pool.install(|| {
-        inventory
-            .files
-            .par_iter()
-            .map(|file| -> Result<_> {
-                if let Some(f) = cached
-                    .get(file.path.as_str())
-                    .filter(|f| f.content_hash == file.content_hash)
-                {
-                    admission.admit(f)?;
-                    return Ok(((*f).clone(), true));
+    // Deterministic admission order, independent of worker scheduling: parse a bounded batch
+    // in parallel, then admit sequentially. Files are stored back in inventory order.
+    let mut order: Vec<usize> = (0..inventory.files.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (a, b) = (&inventory.files[a].path, &inventory.files[b].path);
+        (admission_rank(a), a).cmp(&(admission_rank(b), b))
+    });
+    let mut slots: Vec<Option<ParsedFile>> = vec![None; inventory.files.len()];
+    let mut admitted_bytes = vec![0usize; inventory.files.len()];
+    let (mut parsed, mut reused, mut skipped) = (0usize, 0usize, 0usize);
+    for batch in order.chunks(workers * 8) {
+        let results: Vec<Result<Work>> = pool.install(|| {
+            batch
+                .par_iter()
+                .map(|&i| -> Result<Work> {
+                    let file = &inventory.files[i];
+                    if let Some(f) = cached
+                        .get(file.path.as_str())
+                        .filter(|f| f.content_hash == file.content_hash)
+                    {
+                        return Ok(Work::Cached(f));
+                    }
+                    kortex_parse::parse_bounded_with_output_limits(
+                        &repo_id,
+                        &file.path,
+                        kortex_repo::language(&file.path)
+                            .ok_or_else(|| Error::new("UNSUPPORTED_LANGUAGE", &file.path, 7))?,
+                        &file.source,
+                        &parse_limits,
+                        &output_limits,
+                    )
+                    .map(|f| Work::Parsed(Box::new(f)))
+                })
+                .collect()
+        });
+        for (&i, result) in batch.iter().zip(results) {
+            let file = &inventory.files[i];
+            // Cached facts are admitted by reference before cloning.
+            let outcome = result.and_then(|work| {
+                let bytes = admission.admit(match &work {
+                    Work::Cached(f) => f,
+                    Work::Parsed(f) => f,
+                })?;
+                Ok((work, bytes))
+            });
+            match outcome {
+                Ok((Work::Cached(f), bytes)) => {
+                    slots[i] = Some(f.clone());
+                    admitted_bytes[i] = bytes;
+                    reused += 1;
                 }
-                let parsed = kortex_parse::parse_bounded_with_output_limits(
-                    &repo_id,
-                    &file.path,
-                    kortex_repo::language(&file.path)
-                        .ok_or_else(|| Error::new("UNSUPPORTED_LANGUAGE", &file.path, 7))?,
-                    &file.source,
-                    &parse_limits,
-                    &output_limits,
-                )?;
-                admission.admit(&parsed)?;
-                Ok((parsed, false))
-            })
-            .collect::<Result<Vec<_>>>()
-    })?;
-    let reused = facts.iter().filter(|(_, reused)| *reused).count();
-    let parsed = facts.len() - reused;
-    let files = facts.into_iter().map(|(f, _)| f).collect();
+                Ok((Work::Parsed(f), bytes)) => {
+                    slots[i] = Some(*f);
+                    admitted_bytes[i] = bytes;
+                    parsed += 1;
+                }
+                Err(error) if !options.strict_limits && error.code == "RESOURCE_LIMIT" => {
+                    let language = kortex_repo::language(&file.path).unwrap_or_default();
+                    slots[i] = Some(skipped_file(
+                        &ParsedFile {
+                            path: file.path.clone(),
+                            language: language.into(),
+                            content_hash: file.content_hash.clone(),
+                            size_bytes: file.source.len(),
+                            symbols: vec![],
+                            references: vec![],
+                            imports: vec![],
+                            import_scopes: vec![],
+                            import_spans: vec![],
+                            diagnostics: vec![],
+                        },
+                        &error.message,
+                    ));
+                    skipped += 1;
+                    parsed += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    let files = slots
+        .into_iter()
+        .map(|f| f.ok_or_else(|| Error::new("INTERNAL_STATE", "unadmitted file slot", 1)))
+        .collect::<Result<Vec<_>>>()?;
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| Error::new("CLOCK_ERROR", e.to_string(), 1))?
@@ -202,17 +359,60 @@ fn index_selected(
     // Safe fallback: cached immutable parse facts are reused, but ALL resolution is rebuilt.
     // No dependent graph is retained, so manifest/import/export edits cannot leave stale edges.
     let limits = &config.index.resources;
-    snapshot.edges = kortex_languages::resolve_bounded_with_context(
-        &snapshot,
-        &context,
-        &kortex_languages::ResolutionLimits {
-            max_edges: limits.max_edges,
-            max_candidate_memberships: limits.max_candidate_memberships,
-            max_edge_bytes: limits.max_edge_bytes,
-            max_imports: limits.max_imports,
-            max_fact_bytes: limits.max_parsed_bytes,
-        },
-    )?;
+    let resolution_limits = kortex_languages::ResolutionLimits {
+        max_edges: limits.max_edges,
+        max_candidate_memberships: limits.max_candidate_memberships,
+        max_edge_bytes: limits.max_edge_bytes,
+        max_imports: limits.max_imports,
+        max_fact_bytes: limits.max_parsed_bytes,
+    };
+    let mut attempts = 0;
+    snapshot.edges = loop {
+        match kortex_languages::resolve_bounded_with_context(
+            &snapshot,
+            &context,
+            &resolution_limits,
+        ) {
+            Ok(edges) => break edges,
+            Err(error)
+                if !options.strict_limits
+                    && error.code == "RESOURCE_LIMIT"
+                    && attempts < MAX_RESOLUTION_ATTEMPTS =>
+            {
+                attempts += 1;
+                // Shed roughly a tenth of the admitted facts, lowest priority first, and retry.
+                let total: usize = admitted_bytes.iter().sum();
+                if total == 0 {
+                    return Err(error);
+                }
+                let target = (total / 10).max(1);
+                let mut removed = 0;
+                for &i in order.iter().rev() {
+                    if removed >= target {
+                        break;
+                    }
+                    if admitted_bytes[i] == 0 {
+                        continue;
+                    }
+                    removed += admitted_bytes[i];
+                    admitted_bytes[i] = 0;
+                    snapshot.files[i] = skipped_file(
+                        &snapshot.files[i],
+                        &format!("relationship budget exceeded ({})", error.message),
+                    );
+                    skipped += 1;
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    if skipped > 0 {
+        // First, so bounded diagnostic views always show it.
+        snapshot.diagnostics.insert(0, format!(
+            "{SKIPPED_DIAGNOSTIC}: {skipped} of {} files were excluded because the repository exceeds index resource limits; results are partial. Tests, examples, vendored and generated code are excluded first; add repository.exclude patterns to choose what is indexed",
+            snapshot.files.len()
+        ));
+    }
     // Re-evaluate selected policy and the full inventory even without --verify:
     // source-only checks cannot detect newly included or excluded paths.
     let (fresh, fresh_policy) = discover()?;
@@ -258,6 +458,7 @@ fn index_selected(
         parsed,
         reused,
         committed: !options.dry_run,
+        skipped,
     })
 }
 

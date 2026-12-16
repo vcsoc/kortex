@@ -1,0 +1,46 @@
+schema_version = 1
+
+[repository]
+root = "."
+follow_symlinks = false
+include_hidden = false
+max_file_size_bytes = 2097152
+max_files = 100000
+max_total_bytes = 268435456
+exclude = []
+include = []
+languages = []
+
+[index]
+mode = "incremental"
+workers = 0
+watch_debounce_ms = 500
+storage = "repository"
+
+[analysis]
+default_depth = 3
+max_depth = 10
+max_nodes = 500
+query_timeout_ms = 10000
+
+[search]
+backend = "sqlite_fts5"
+embeddings = "disabled"
+model_path = ""
+model_version = ""
+model_checksum = ""
+cache_path = ""
+keyword_weight = 1.0
+vector_weight = 1.0
+
+[mcp]
+read_only = true
+max_response_bytes = 262144
+
+[http]
+enabled = false
+host = "127.0.0.1"
+port = 7337
+auth_token_env = ""
+cors_origins = []
+allowed_repo_ids = []

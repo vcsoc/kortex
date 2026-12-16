@@ -281,7 +281,7 @@ pub fn response_schema(operation: &str) -> Value {
             &["items"],
         ),
         "status" => object(
-            json!({"root":string(),"files":{"type":"integer"},"symbols":{"type":"integer"},"edges":{"type":"integer"},"git_head":nullable(string()),"diagnostics":array(string()),"parser_diagnostics":array(string()),"integrity":string()}),
+            json!({"root":string(),"files":{"type":"integer"},"skipped_files":{"type":"integer","minimum":0},"symbols":{"type":"integer"},"edges":{"type":"integer"},"git_head":nullable(string()),"diagnostics":array(string()),"diagnostic_count":{"type":"integer","minimum":0},"parser_diagnostics":array(string()),"parser_diagnostic_count":{"type":"integer","minimum":0},"diagnostics_truncated":{"type":"boolean"},"integrity":string(),"integrity_check":{"enum":["quick","full","deferred"]}}),
             &[
                 "root",
                 "files",

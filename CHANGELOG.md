@@ -30,5 +30,7 @@
 - Add context, impact, trace, Git hunks, bounded graph exports and native debounce/reconciliation watch.
 - Add actual rmcp SDK stdio tools/resources and executable SDK client tests.
 - Add crash/rename/shadowing/confinement regression tests and development/release documentation.
+- Raise aggregate resource ceilings 4x (2 GiB parsed/edge bytes) so large repositories index completely; store snapshots above 256 MiB in chunks below SQLite's value limit; serve `status` from recorded metadata with a deadline-bounded quick integrity check.
+- `init`/`index`/`watch` no longer fail on repositories exceeding resource limits: files that do not fit are deterministically excluded (tests, examples, vendored and generated code first) and the index is reported as partial. `index --strict-limits` keeps the previous fail-closed behavior.
 
 This is not a completed P0/P1 production build. See docs/PRODUCTION_READINESS.md and docs/IMPLEMENTATION_PLAN.md for semantic, configuration, security, platform and performance gates. The crew is implementing P1 languages, local hybrid retrieval, HTTP/explorer and route/architecture intelligence; active source is not acceptance evidence. P2 remains separately scoped. Public distribution is prohibited, not merely awaiting a release toggle.

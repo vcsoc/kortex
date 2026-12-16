@@ -161,13 +161,14 @@ fn worker_aggregate_boundaries_include_cached_facts_and_retry() {
                 "imports" => lower.index.resources.max_imports -= 1,
                 _ => lower.index.resources.max_parsed_bytes -= 1,
             }
-            // Both cached and freshly parsed worker paths must refuse the same aggregate.
+            // Strict mode: cached and freshly parsed worker paths refuse the same aggregate.
             for full in [false, true] {
                 let e = error(index_at_root(
                     d.path(),
                     &lower,
                     &Options {
                         full,
+                        strict_limits: true,
                         ..Default::default()
                     },
                 ));
@@ -185,9 +186,144 @@ fn worker_aggregate_boundaries_include_cached_facts_and_retry() {
                 );
             }
         }
+        // Default mode: the same aggregate admits all but the last file in admission order,
+        // identically for every worker count and for cached and fresh paths.
+        for dimension in ["symbols", "references", "imports", "bytes"] {
+            let mut lower = c.clone();
+            match dimension {
+                "symbols" => lower.index.resources.max_symbols -= 1,
+                "references" => lower.index.resources.max_references -= 1,
+                "imports" => lower.index.resources.max_imports -= 1,
+                _ => lower.index.resources.max_parsed_bytes -= 1,
+            }
+            for full in [false, true] {
+                let partial = index_at_root(
+                    d.path(),
+                    &lower,
+                    &Options {
+                        full,
+                        dry_run: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                assert_eq!(partial.skipped, 1, "{workers}/{dimension}/{full}");
+                let skipped: Vec<_> = partial
+                    .snapshot
+                    .files
+                    .iter()
+                    .filter(|f| {
+                        f.diagnostics
+                            .iter()
+                            .any(|d| d.starts_with(kortex_indexer::SKIPPED_DIAGNOSTIC))
+                    })
+                    .map(|f| f.path.as_str())
+                    .collect();
+                assert_eq!(skipped, ["part7.go"], "{workers}/{dimension}/{full}");
+                assert!(
+                    !partial
+                        .snapshot
+                        .edges
+                        .iter()
+                        .any(|e| e.source_id.contains("part7") || e.evidence.contains("leaf7"))
+                );
+            }
+        }
         let retry = index_at_root(d.path(), &c, &Options::default()).unwrap();
         assert_eq!(retry.reused, 8);
         assert_eq!(retry.snapshot.edges, initial.snapshot.edges);
+    }
+}
+
+#[test]
+fn relationship_budget_sheds_lowest_priority_files_and_recovers() {
+    let d = tempfile::tempdir().unwrap();
+    fs::create_dir_all(d.path().join("third_party/lib")).unwrap();
+    fs::create_dir_all(d.path().join("tests")).unwrap();
+    for (path, i) in [
+        ("main.go", 0),
+        ("core.go", 1),
+        ("tests/flow_test.go", 2),
+        ("third_party/lib/lib.go", 3),
+    ] {
+        fs::write(
+            d.path().join(path),
+            format!("package fixture\nfunc leaf{i}(){{}}\nfunc entry{i}(){{leaf{i}(); leaf{i}(); leaf{i}()}}\n"),
+        )
+        .unwrap();
+    }
+    let full = index_at_root(d.path(), &Config::default(), &Options::default()).unwrap();
+    assert_eq!(full.skipped, 0);
+    let mut c = Config::default();
+    c.index.resources.max_edges = full.snapshot.edges.len() - 1;
+    let strict = error(index_at_root(
+        d.path(),
+        &c,
+        &Options {
+            strict_limits: true,
+            ..Default::default()
+        },
+    ));
+    assert_eq!(strict.code, "RESOURCE_LIMIT");
+    let partial = index_at_root(d.path(), &c, &Options::default()).unwrap();
+    assert!(partial.skipped >= 1);
+    assert!(partial.snapshot.edges.len() <= c.index.resources.max_edges);
+    let skipped = |r: &kortex_indexer::Report| -> Vec<String> {
+        r.snapshot
+            .files
+            .iter()
+            .filter(|f| {
+                f.diagnostics
+                    .iter()
+                    .any(|d| d.contains("relationship budget"))
+            })
+            .map(|f| f.path.clone())
+            .collect()
+    };
+    // Vendored code is shed before tests, and tests before primary source.
+    let shed = skipped(&partial);
+    assert!(
+        shed.contains(&"third_party/lib/lib.go".to_string()),
+        "{shed:?}"
+    );
+    assert!(!shed.contains(&"main.go".to_string()), "{shed:?}");
+    // Excluded files are never reused as cached facts; a roomier budget restores them.
+    let restored = index_at_root(d.path(), &Config::default(), &Options::default()).unwrap();
+    assert_eq!(restored.skipped, 0);
+    assert_eq!(restored.reused, 4 - partial.skipped);
+    assert_eq!(restored.snapshot.edges, full.snapshot.edges);
+}
+
+#[test]
+fn admission_rank_orders_primary_tests_then_vendored() {
+    use kortex_indexer::admission_rank as rank;
+    for path in [
+        "src/lib.rs",
+        "crates/app/src/main.rs",
+        "web/app.tsx",
+        "latest.py",
+    ] {
+        assert_eq!(rank(path), 0, "{path}");
+    }
+    for path in [
+        "tests/it.rs",
+        "pkg/x_test.go",
+        "app/test_auth.py",
+        "src/a.test.ts",
+        "src/b.spec.tsx",
+        "examples/demo.rs",
+    ] {
+        assert_eq!(rank(path), 1, "{path}");
+    }
+    for path in [
+        "vendor/x/y.go",
+        "third_party/z.c",
+        "src/generated/api.ts",
+        "dist2/app.min.js",
+        "proto/user_pb2.py",
+        "src/__fixtures__/a.ts",
+    ] {
+        assert_eq!(rank(path), 2, "{path}");
     }
 }
 
@@ -206,19 +342,34 @@ fn malformed_and_nested_source_refuse_before_extraction_but_control_succeeds() {
             ")".repeat(40)
         ),
     ] {
-        fs::write(&path, source).unwrap();
+        fs::write(&path, &source).unwrap();
         assert_eq!(
             error(index_at_root(
                 d.path(),
                 &c,
                 &Options {
                     dry_run: true,
+                    strict_limits: true,
                     ..Default::default()
                 }
             ))
             .code,
             "RESOURCE_LIMIT"
         );
+        assert!(!d.path().join(".kortex").exists());
+        // Default policy: the refused file is excluded whole, never partially extracted.
+        let partial = index_at_root(
+            d.path(),
+            &c,
+            &Options {
+                dry_run: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(partial.skipped, 1);
+        assert!(partial.snapshot.files[0].symbols.is_empty());
+        assert!(partial.snapshot.edges.is_empty());
         assert!(!d.path().join(".kortex").exists());
     }
     // A shallow malformed ERROR node is permitted with truthful syntax diagnostics.
@@ -445,6 +596,7 @@ fn resource_publication_child() {
             &lower,
             &Options {
                 full: dimension == "ast",
+                strict_limits: true,
                 ..Default::default()
             },
         ));

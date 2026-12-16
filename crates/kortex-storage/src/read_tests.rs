@@ -663,3 +663,66 @@ fn metadata_projection_failure_rolls_back_and_retry_succeeds() {
     writer.commit(&fixture("new"), &lock).unwrap();
     assert_eq!(writer.load().unwrap().generation_id, "new");
 }
+
+#[test]
+fn large_snapshots_are_chunked_below_sqlite_value_limit_and_round_trip() {
+    let d = tempfile::tempdir().unwrap();
+    let mut writer = Store::open(d.path(), true).unwrap();
+    let lock = writer.writer_lock().unwrap();
+    let chunked = fixture("chunked");
+    let raw = serde_json::to_vec(&chunked).unwrap();
+    // Force several byte chunks; boundaries need not align with UTF-8 characters.
+    crate::TEST_SNAPSHOT_CHUNK_BYTES.with(|c| c.set(Some(raw.len() / 3 + 1)));
+    writer.commit(&chunked, &lock).unwrap();
+    crate::TEST_SNAPSHOT_CHUNK_BYTES.with(|c| c.set(None));
+    let inline: String = writer
+        .conn
+        .query_row(
+            "SELECT snapshot FROM generations WHERE id='chunked'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(inline.is_empty());
+    let chunks: i64 = writer
+        .conn
+        .query_row("SELECT count(*) FROM generation_snapshot_chunks", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(chunks, 3);
+    let reader = Store::open(d.path(), false).unwrap();
+    assert_eq!(serde_json::to_vec(&reader.load().unwrap()).unwrap(), raw);
+    assert_eq!(reader.integrity().unwrap(), "ok");
+    drop(reader);
+    // A later ordinary commit stays inline and cascades away the old chunks.
+    let ordinary = fixture("ordinary");
+    writer.commit(&ordinary, &lock).unwrap();
+    let chunks: i64 = writer
+        .conn
+        .query_row("SELECT count(*) FROM generation_snapshot_chunks", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(chunks, 0);
+    assert_eq!(
+        serde_json::to_vec(&Store::open(d.path(), false).unwrap().load().unwrap()).unwrap(),
+        serde_json::to_vec(&ordinary).unwrap()
+    );
+    // A missing chunk is reported as corruption, never as a truncated snapshot.
+    crate::TEST_SNAPSHOT_CHUNK_BYTES.with(|c| c.set(Some(raw.len() / 3 + 1)));
+    writer.commit(&chunked, &lock).unwrap();
+    crate::TEST_SNAPSHOT_CHUNK_BYTES.with(|c| c.set(None));
+    writer
+        .conn
+        .execute("DELETE FROM generation_snapshot_chunks WHERE seq=1", [])
+        .unwrap();
+    assert_eq!(
+        Store::open(d.path(), false)
+            .unwrap()
+            .load()
+            .unwrap_err()
+            .code,
+        "CORRUPT_INDEX"
+    );
+}

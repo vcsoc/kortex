@@ -59,7 +59,7 @@ fn index(path: &Path) -> kortex_core::Snapshot {
         &kortex_indexer::Options {
             full: true,
             verify: true,
-            dry_run: false,
+            ..Default::default()
         },
     )
     .unwrap();
