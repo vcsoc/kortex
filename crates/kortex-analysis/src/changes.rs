@@ -432,8 +432,14 @@ impl Service {
             })
             .filter_map(|id| self.snapshot.symbol(id))
             .collect();
+        let touched: std::collections::HashSet<&str> = changed
+            .iter()
+            .chain(affected.iter())
+            .map(|id| id.as_str())
+            .collect();
+        let affected_documents = crate::docs::documents_for(self, &touched, control)?;
         Ok(
-            json!({"index_head":self.snapshot.git_head,"diff_base":args.get("base"),"diff_head":args.get("head"),"resolved_diff_base":old_revision,"resolved_diff_head":new_revision,"diff_base_kind":old_kind,"diff_head_kind":new_kind,"staged":staged,"unstaged":unstaged,"changes":changes,"changed_symbols":changed.iter().filter_map(|id|self.snapshot.symbol(id)).collect::<Vec<_>>(),"affected_symbols":affected.iter().filter_map(|id|self.snapshot.symbol(id)).collect::<Vec<_>>(),"likely_tests":likely_tests,"partial":partial,"warnings":warnings,"truncated":truncated}),
+            json!({"affected_documents":affected_documents,"index_head":self.snapshot.git_head,"diff_base":args.get("base"),"diff_head":args.get("head"),"resolved_diff_base":old_revision,"resolved_diff_head":new_revision,"diff_base_kind":old_kind,"diff_head_kind":new_kind,"staged":staged,"unstaged":unstaged,"changes":changes,"changed_symbols":changed.iter().filter_map(|id|self.snapshot.symbol(id)).collect::<Vec<_>>(),"affected_symbols":affected.iter().filter_map(|id|self.snapshot.symbol(id)).collect::<Vec<_>>(),"likely_tests":likely_tests,"partial":partial,"warnings":warnings,"truncated":truncated}),
         )
     }
 }

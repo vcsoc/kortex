@@ -50,6 +50,14 @@ fn is_test_path(path: &str) -> bool {
 fn is_resolved(e: &Edge) -> bool {
     matches!(e.resolution.as_str(), "exact" | "inferred") && e.target_id.is_some()
 }
+/// One-pass symbol index; `Snapshot::symbol` scans linearly and is unsuitable inside edge loops.
+fn symbol_index(snapshot: &kortex_core::Snapshot) -> HashMap<&str, &Symbol> {
+    let mut map = HashMap::new();
+    for s in snapshot.files.iter().flat_map(|f| &f.symbols) {
+        map.entry(s.symbol_id.as_str()).or_insert(s);
+    }
+    map
+}
 fn brief(s: &Symbol) -> Value {
     json!({"symbol_id":s.symbol_id,"kind":s.kind,"name":s.name,"qualified_name":s.qualified_name,"path":s.file_path,"line":s.span.start_line,"language":s.language})
 }
@@ -77,6 +85,7 @@ pub(crate) fn documentation(
     control: &RequestControl,
 ) -> Result<(Value, Option<String>, bool)> {
     let snapshot = &service.snapshot;
+    let symbols = symbol_index(snapshot);
     let prefix = args
         .get("path_prefix")
         .and_then(Value::as_str)
@@ -89,7 +98,7 @@ pub(crate) fn documentation(
             if e.target_id.as_deref() != Some(&target.symbol_id) {
                 continue;
             }
-            let Some(source) = snapshot.symbol(&e.source_id) else {
+            let Some(source) = symbols.get(e.source_id.as_str()).copied() else {
                 continue;
             };
             let relationship = match e.kind.as_str() {
@@ -121,7 +130,10 @@ pub(crate) fn documentation(
             if e.source_id == target.symbol_id
                 && matches!(e.kind.as_str(), "SATISFIES" | "VERIFIES")
                 && is_resolved(e)
-                && let Some(requirement) = e.target_id.as_deref().and_then(|id| snapshot.symbol(id))
+                && let Some(requirement) = e
+                    .target_id
+                    .as_deref()
+                    .and_then(|id| symbols.get(id).copied())
             {
                 items.push(json!({
                     "relationship": e.kind,
@@ -237,6 +249,7 @@ pub(crate) fn drift(
     control: &RequestControl,
 ) -> Result<(Value, Option<String>, bool)> {
     let snapshot = &service.snapshot;
+    let symbols = symbol_index(snapshot);
     let prefix = args
         .get("path_prefix")
         .and_then(Value::as_str)
@@ -254,7 +267,7 @@ pub(crate) fn drift(
 
     for e in &snapshot.edges {
         control.check()?;
-        let Some(source) = snapshot.symbol(&e.source_id) else {
+        let Some(source) = symbols.get(e.source_id.as_str()).copied() else {
             continue;
         };
         match e.kind.as_str() {
@@ -337,35 +350,33 @@ pub(crate) fn drift(
                     }
                 }
             }
-            "LINKS_TO" if e.resolution == "unresolved" && source.file_path.starts_with(prefix) => {
-                if want("broken_link") {
-                    findings.push(Finding {
-                        kind: "broken_link",
-                        severity: "warning",
-                        heuristic: false,
-                        subject: brief(source),
-                        message: "link target is not an indexed file".into(),
-                        evidence: e.evidence.clone(),
-                    });
-                }
-            }
             "LINKS_TO"
-                if e.resolution == "inferred"
-                    && e.evidence.contains('#')
-                    && source.file_path.starts_with(prefix) => {}
-            "CONFIGURES"
-                if e.resolution == "unresolved" && source.file_path.starts_with(prefix) =>
+                if e.resolution == "unresolved"
+                    && source.file_path.starts_with(prefix)
+                    && want("broken_link") =>
             {
-                if want("config_path_missing") {
-                    findings.push(Finding {
-                        kind: "config_path_missing",
-                        severity: "info",
-                        heuristic: true,
-                        subject: brief(source),
-                        message: "configuration names a path that is not indexed (it may be generated, external or ignored)".into(),
-                        evidence: e.evidence.clone(),
-                    });
-                }
+                findings.push(Finding {
+                    kind: "broken_link",
+                    severity: "warning",
+                    heuristic: false,
+                    subject: brief(source),
+                    message: "link target is not an indexed file".into(),
+                    evidence: e.evidence.clone(),
+                });
+            }
+            "CONFIGURES"
+                if e.resolution == "unresolved"
+                    && source.file_path.starts_with(prefix)
+                    && want("config_path_missing") =>
+            {
+                findings.push(Finding {
+                    kind: "config_path_missing",
+                    severity: "info",
+                    heuristic: true,
+                    subject: brief(source),
+                    message: "configuration names a path that is not indexed (it may be generated, external or ignored)".into(),
+                    evidence: e.evidence.clone(),
+                });
             }
             _ => {}
         }
@@ -507,4 +518,67 @@ pub(crate) fn drift(
         cursor,
         more,
     ))
+}
+
+/// Documents whose sections or requirements reference any of `ids`: what to review after a change.
+/// Resolved references only; ambiguous ones are included when a candidate matches and are marked.
+pub(crate) fn documents_for(
+    service: &Service,
+    ids: &HashSet<&str>,
+    control: &RequestControl,
+) -> Result<Vec<Value>> {
+    const MAX: usize = 200;
+    let snapshot = &service.snapshot;
+    let symbols = symbol_index(snapshot);
+    let mut found: BTreeMap<(String, String, String), Value> = BTreeMap::new();
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    for e in &snapshot.edges {
+        control.check()?;
+        if !matches!(
+            e.kind.as_str(),
+            "DOCUMENTS" | "SPECIFIES" | "MENTIONS" | "REFERENCES" | "LINKS_TO"
+        ) {
+            continue;
+        }
+        let hit = if is_resolved(e) {
+            e.target_id.as_deref().filter(|t| ids.contains(t))
+        } else if e.resolution == "ambiguous" {
+            e.candidates
+                .iter()
+                .map(String::as_str)
+                .find(|c| ids.contains(c))
+        } else {
+            None
+        };
+        let Some(target_id) = hit else { continue };
+        let Some(source) = symbols
+            .get(e.source_id.as_str())
+            .copied()
+            .filter(|s| is_doc(&s.language))
+        else {
+            continue;
+        };
+        let key = (
+            source.file_path.clone(),
+            source.qualified_name.clone(),
+            target_id.to_owned(),
+        );
+        found.entry(key).or_insert_with(|| {
+            json!({
+                "document": source.file_path,
+                "section": source.qualified_name,
+                "kind": source.kind,
+                "line": source.span.start_line,
+                "relationship": e.kind,
+                "resolution": e.resolution,
+                "target_id": target_id,
+            })
+        });
+        if found.len() >= MAX {
+            break;
+        }
+    }
+    Ok(found.into_values().collect())
 }

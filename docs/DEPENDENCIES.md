@@ -4,6 +4,8 @@ Generated from the locked Cargo resolution. Declarations are not legal approval 
 
 The GDScript provider uses `tree-sitter-gdscript` 6.1.0 (MIT, https://github.com/prestonknopp/tree-sitter-gdscript), pinned in Cargo.lock. Tree-sitter and the original five grammar crates declare MIT; rmcp declares Apache-2.0. Rust crate registry distributions are pinned by version/checksum in Cargo.lock. Build-time grammar C compilation and bundled SQLite are dependencies, not execution of indexed repositories. Runtime grammars are not downloaded.
 
+0.1.6 adds MIT Tree-sitter grammars `tree-sitter-kotlin-ng` 1.1.0, `-swift` 0.7.4, `-scala` 0.26.15, `-lua` 0.5.0, `-bash` 0.25.1, `-dart` 0.3.0, `-zig` 1.1.2, `-sequel` 0.3.13 (SQL), `-json` 0.24.8, `-yaml` 0.7.2, `-toml-ng` 0.7.0 and `-html` 0.23.2 (all exact-pinned), and in-process document readers `zip` 9.9.0 (deflate only), `quick-xml` 0.42.0, `lopdf` 0.48.0 and `cfb` 0.14.0 (MIT) with their transitive permissive crates (MIT/Apache-2.0/BSD-3-Clause/CC0/Zlib/0BSD; `brotli-decompressor` 5.0.3 and `alloc-no-stdlib`/`alloc-stdlib` BSD-3-Clause). No converters or network access are used. The table below predates these additions; refresh the Cargo inventory before any distribution.
+
 `python3 packaging/sbom.py` emits a machine-readable CycloneDX inventory. `python3 packaging/artifact.py --development` bundles available upstream license/notice files for private packaging smoke tests. Full distribution-obligation review and vulnerability audit remain release gates.
 
 | Dependency | Version | Declared license |

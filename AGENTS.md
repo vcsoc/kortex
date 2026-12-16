@@ -6,6 +6,10 @@ Read the specification and progress documents before changes. Never execute inde
 
 Read [docs/AI_AGENT_GUIDE.md](docs/AI_AGENT_GUIDE.md) before using Kortex for code investigation or changes. It defines setup, CLI/MCP usage, freshness checks, pre-edit impact assessment, post-edit validation and safe fallback when the index is unavailable or incomplete. Verify graph findings against source and tests; missing edges are not proof of safety. This guide supplements, and does not replace, the specification and progress documents.
 
+## Commit policy
+
+The owner requires that nothing is left uncommitted. Commit all changes at the end of every task (and at each verified milestone within a task), with a message describing the change. Commit only after `cargo fmt`, clippy and the relevant tests pass. Never discard or overwrite another contributor's uncommitted work; commit it separately in its own commit when it is already in the tree.
+
 <!-- kortex:instructions:start version=1 -->
 ## Kortex code intelligence
 

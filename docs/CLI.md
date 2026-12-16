@@ -1,4 +1,4 @@
-# CLI 0.1.5
+# CLI 0.1.6
 
 Use `kortex index . [--verify]` for a human summary, `kortex view [path]` for the [desktop graph](DESKTOP.md), and `kortex setup [--dry-run]` for [agent integrations](HARNESSES.md).
 
@@ -19,6 +19,8 @@ Run `kortex --help` and `kortex COMMAND --help` for the actual Clap contract. Gl
 | trace --from A --to B | Shortest dependency path within node/depth policy |
 | changes | Read-only Git hunks to indexed symbols and likely dependents |
 | graph SELECTOR | Bounded neighborhood; `--format json|dot|graphml` |
+| docs [SYMBOL] | Documents and requirements that describe a symbol (`--path-prefix`, `--limit`, `--cursor`); with no symbol, an inventory of indexed documents |
+| drift | Documentation/code differences: `broken_link`, `stale_reference`, `requirement_target_missing`, `unimplemented_requirement`, `unverified_requirement`, `undocumented_symbol`, `ambiguous_reference`, `unmatched_code_span`, `config_path_missing`. `--kind K` (repeatable), `--path-prefix`, `--limit`. Heuristic kinds are labelled; unresolved text is evidence, not proof a document is wrong |
 | mcp | SDK stdio transport; not an HTTP service |
 | config show/validate/path | Effective config, validation, config/registry paths |
 | completion SHELL | bash, zsh, fish, powershell, elvish via clap_complete |
@@ -29,7 +31,7 @@ Run `kortex --help` and `kortex COMMAND --help` for the actual Clap contract. Gl
 
 Selectors: symbol ID, exact qualified name, name (ambiguous names error), `path:name`, or `path:line`. Coordinates are 1-based UTF-8 bytes. No rename or source editing operation exists.
 
-Index flags: `--full`/`--incremental`, `--verify` (re-scan inventory), `--strict-limits` (fail on any resource limit instead of excluding files that do not fit; by default excluded files are reported via `skipped_files`, `partial` and a diagnostic, see RESOURCE_BOUNDARIES.md), `--dry-run` (no index/registry write), `--index-only` (normal behavior, no post-index remote work), `--include`, `--exclude`, `--include-hidden`, `--follow-symlinks`, `--max-file-size`, `--max-files`, `--languages rust,python,typescript,javascript,go`. Default exclusions cannot be overridden to scan `.git`/`.kortex`/build/vendor caches. Changing discovery flags changes the config fingerprint; use a persistent TOML config for consistent freshness checks.
+Index flags: `--full`/`--incremental`, `--verify` (re-scan inventory), `--strict-limits` (fail on any resource limit instead of excluding files that do not fit; by default excluded files are reported via `skipped_files`, `partial` and a diagnostic, see RESOURCE_BOUNDARIES.md), `--dry-run` (no index/registry write), `--index-only` (normal behavior, no post-index remote work), `--include`, `--exclude`, `--include-hidden`, `--follow-symlinks`, `--max-file-size`, `--max-files`, `--languages rust,python,typescript,javascript,go,kotlin,swift,scala,lua,bash,dart,zig,sql,json,yaml,toml,markdown,rst,asciidoc,text,html,document`. Default exclusions cannot be overridden to scan `.git`/`.kortex`/build/vendor caches. Changing discovery flags changes the config fingerprint; use a persistent TOML config for consistent freshness checks.
 
 `changes --unstaged` (also default) compares worktree to staging; `--staged` compares staging to HEAD; `--base REF [--head REF]` selects revisions. Git is invoked with explicit arguments, external diff/text conversion disabled. Indexed citations may refer to older spans; heed staleness warnings.
 

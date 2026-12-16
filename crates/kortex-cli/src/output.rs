@@ -53,6 +53,12 @@ pub(crate) fn summary(value: &Value) -> Option<String> {
                 count(&data["references"]),
                 count(&data["tests"])
             ));
+            if count(&data["documentation"]) > 0 {
+                lines.push(format!(
+                    "{} documentation references (run `kortex docs <symbol>`)",
+                    count(&data["documentation"])
+                ));
+            }
         }
         "impact" => {
             lines.push(format!(
@@ -67,6 +73,12 @@ pub(crate) fn summary(value: &Value) -> Option<String> {
                 count(&data["likely_tests"]),
                 text(&data["risk"])
             ));
+            if count(&data["affected_documents"]) > 0 {
+                lines.push(format!(
+                    "{} documentation sections reference affected symbols",
+                    count(&data["affected_documents"])
+                ));
+            }
         }
         "trace" => {
             lines.push(format!(
@@ -88,6 +100,12 @@ pub(crate) fn summary(value: &Value) -> Option<String> {
                 count(&data["affected_symbols"]),
                 count(&data["likely_tests"])
             ));
+            if count(&data["affected_documents"]) > 0 {
+                lines.push(format!(
+                    "{} documentation sections reference changed or affected symbols",
+                    count(&data["affected_documents"])
+                ));
+            }
             for change in data["changes"].as_array().into_iter().flatten().take(20) {
                 lines.push(format!(
                     "{} {}",

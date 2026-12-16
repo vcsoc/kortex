@@ -53,12 +53,27 @@ pub(super) struct Index<'a> {
     requirements: HashMap<&'a str, Vec<&'a Symbol>>,
     anchors: HashMap<(&'a str, &'a str), &'a Symbol>,
     manifests: &'static [&'static str],
+    basenames: HashMap<&'a str, Vec<&'a ParsedFile>>,
+    unindexed: BTreeSet<&'a str>,
 }
 impl<'a> Index<'a> {
     pub(super) fn new(snapshot: &'a Snapshot) -> Self {
         let mut by_name: HashMap<&str, Vec<&Symbol>> = HashMap::new();
         let mut requirements: HashMap<&str, Vec<&Symbol>> = HashMap::new();
         let mut anchors = HashMap::new();
+        let mut basenames: HashMap<&str, Vec<&ParsedFile>> = HashMap::new();
+        for f in &snapshot.files {
+            basenames
+                .entry(f.path.rsplit('/').next().unwrap_or(&f.path))
+                .or_default()
+                .push(f);
+        }
+        // Files that exist but have no supported grammar are not broken-link targets.
+        let unindexed = snapshot
+            .diagnostics
+            .iter()
+            .filter_map(|d| d.strip_suffix(": unsupported language"))
+            .collect();
         for s in snapshot.files.iter().flat_map(|f| &f.symbols) {
             if is_code_symbol(s) {
                 by_name.entry(s.name.as_str()).or_default().push(s);
@@ -73,6 +88,8 @@ impl<'a> Index<'a> {
             }
         }
         Self {
+            basenames,
+            unindexed,
             by_name,
             requirements,
             anchors,
@@ -136,7 +153,26 @@ fn locate<'a>(
     }
     None
 }
-fn innermost<'a>(file: &'a ParsedFile, line: usize) -> Option<&'a Symbol> {
+/// A path that names something that exists in the repository but has no indexed file node:
+/// ungrammared files (`LICENSE`, images) and directories without a manifest.
+fn exists_unindexed(db: &Lookup<'_>, index: &Index<'_>, from: &ParsedFile, written: &str) -> bool {
+    let written = written.trim().trim_start_matches("./");
+    let parent = Path::new(&from.path).parent().unwrap_or(Path::new(""));
+    let mut tries: Vec<String> = vec![];
+    if let Some(rest) = written.strip_prefix('/') {
+        tries.extend(normalized(Path::new(rest)));
+    } else {
+        tries.extend(normalized(&parent.join(written)));
+        tries.extend(normalized(Path::new(written)));
+    }
+    tries.iter().any(|p| {
+        index.unindexed.contains(p.as_str()) || db.directory(Path::new(p)).next().is_some() || {
+            let prefix = format!("{p}/");
+            index.unindexed.iter().any(|u| u.starts_with(&prefix))
+        }
+    })
+}
+fn innermost(file: &ParsedFile, line: usize) -> Option<&Symbol> {
     file.symbols
         .iter()
         .filter(|s| s.kind != "file" && s.span.start_line <= line && line <= s.span.end_line)
@@ -189,6 +225,9 @@ pub(super) fn resolve<'a>(
             )
         };
         let mut candidates: Vec<&Symbol> = vec![];
+        let from_requirement = db
+            .symbol(&r.source_id)
+            .is_some_and(|s| s.kind == "doc_requirement");
         let mut kind = r.kind.as_str();
         let mut exact = false;
         let detail;
@@ -209,6 +248,9 @@ pub(super) fn resolve<'a>(
                 } else {
                     locate(db, index, file, &r.name)
                 };
+                if target.is_none() && exists_unindexed(db, index, file, &r.name) {
+                    continue;
+                }
                 if let Some(target) = target {
                     let anchored = fragment
                         .and_then(|f| index.anchors.get(&(target.path.as_str(), f)))
@@ -267,8 +309,29 @@ pub(super) fn resolve<'a>(
                             && ext.chars().all(|c| c.is_ascii_alphanumeric())
                     })
                 {
-                    detail = "documented path";
-                    if let Some(target) = locate(db, index, file, &r.name) {
+                    detail = if r.name.contains('/') {
+                        "documented path"
+                    } else {
+                        "documented file name"
+                    };
+                    let mut target = locate(db, index, file, &r.name);
+                    let mut by_name: Vec<&ParsedFile> = vec![];
+                    if target.is_none() && !r.name.contains('/') {
+                        // A bare file name resolves when exactly one indexed file carries it.
+                        by_name = index
+                            .basenames
+                            .get(r.name.as_str())
+                            .cloned()
+                            .unwrap_or_default();
+                        if by_name.len() == 1 {
+                            target = by_name.pop();
+                        }
+                    }
+                    if target.is_none() && by_name.len() > 1 {
+                        candidates.extend(by_name.iter().filter_map(|f| file_symbol(f)));
+                    } else if target.is_none() && exists_unindexed(db, index, file, &r.name) {
+                        continue;
+                    } else if let Some(target) = target {
                         let line = r
                             .qualifier
                             .as_deref()
@@ -283,10 +346,17 @@ pub(super) fn resolve<'a>(
                         exact = true;
                     }
                 } else if let Some(all) = {
-                    detail = if r.qualifier.is_some() {
-                        "qualified symbol reference"
-                    } else {
-                        "symbol reference"
+                    // Type/module paths (`Store::open`, `Config.validate`) are checkable; lowercase
+                    // dotted names (`page.next_cursor`) are usually data fields or local variables.
+                    detail = match r.qualifier.as_deref() {
+                        Some(q)
+                            if q.contains("::")
+                                || q.chars().next().is_some_and(char::is_uppercase) =>
+                        {
+                            "qualified symbol reference"
+                        }
+                        Some(_) => "dotted name reference",
+                        None => "symbol reference",
                     };
                     index.by_name.get(r.name.as_str())
                 } {
@@ -318,6 +388,9 @@ pub(super) fn resolve<'a>(
                 }
             }
             _ => continue,
+        }
+        if from_requirement && matches!(kind, "DOCUMENTS" | "MENTIONS") {
+            kind = "SPECIFIES";
         }
         let ids: BTreeSet<&str> = candidates.iter().map(|s| s.symbol_id.as_str()).collect();
         // Prose identifiers are weak evidence: keep only plausible matches, never unresolved noise.

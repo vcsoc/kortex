@@ -304,7 +304,7 @@ pub fn response_schema(operation: &str) -> Value {
             ],
         ),
         "context" => object(
-            json!({"symbol":reference("symbol"),"owner":nullable(reference("symbol")),"callers":edges,"callees":edges,"tests":symbols,"references":edges,"types":edges,"test_associations":array(reference("reach"))}),
+            json!({"symbol":reference("symbol"),"documentation":array(json!({"type":"object"})),"owner":nullable(reference("symbol")),"callers":edges,"callees":edges,"tests":symbols,"references":edges,"types":edges,"test_associations":array(reference("reach"))}),
             &[
                 "symbol",
                 "owner",
@@ -317,7 +317,7 @@ pub fn response_schema(operation: &str) -> Value {
             ],
         ),
         "impact" => object(
-            json!({"target":reference("symbol"),"risk":{"enum":["low","medium","high"]},"risk_is_heuristic":{"const":true},"direct":{"type":"integer"},"indirect":{"type":"integer"},"traversal":reference("traversal"),"symbols":symbols,"likely_tests":symbols,"likely_test_associations":array(object(json!({"symbol_id":string(),"depth":{"type":"integer"},"confidence":{"type":"number"},"edge_path":array(string()),"test_evidence":{"type":"object"}}),&["symbol_id","depth","confidence","edge_path","test_evidence"]))}),
+            json!({"affected_documents":array(json!({"type":"object"})),"target":reference("symbol"),"risk":{"enum":["low","medium","high"]},"risk_is_heuristic":{"const":true},"direct":{"type":"integer"},"indirect":{"type":"integer"},"traversal":reference("traversal"),"symbols":symbols,"likely_tests":symbols,"likely_test_associations":array(object(json!({"symbol_id":string(),"depth":{"type":"integer"},"confidence":{"type":"number"},"edge_path":array(string()),"test_evidence":{"type":"object"}}),&["symbol_id","depth","confidence","edge_path","test_evidence"]))}),
             &[
                 "target",
                 "risk",
@@ -335,7 +335,7 @@ pub fn response_schema(operation: &str) -> Value {
         ),
         "graph" => object(json!({"nodes":symbols,"edges":edges}), &["nodes", "edges"]),
         "changes" => object(
-            json!({"index_head":nullable(string()),"diff_base":nullable(string()),"diff_head":nullable(string()),"resolved_diff_base":nullable(json!({"type":"string"})),"resolved_diff_head":nullable(json!({"type":"string"})),"diff_base_kind":string(),"diff_head_kind":string(),"staged":{"type":"boolean"},"unstaged":{"type":"boolean"},"changes":array(reference("change")),"changed_symbols":symbols,"affected_symbols":symbols,"likely_tests":symbols,"partial":{"type":"boolean"},"truncated":{"type":"boolean"},"warnings":array(string())}),
+            json!({"affected_documents":array(json!({"type":"object"})),"index_head":nullable(string()),"diff_base":nullable(string()),"diff_head":nullable(string()),"resolved_diff_base":nullable(json!({"type":"string"})),"resolved_diff_head":nullable(json!({"type":"string"})),"diff_base_kind":string(),"diff_head_kind":string(),"staged":{"type":"boolean"},"unstaged":{"type":"boolean"},"changes":array(reference("change")),"changed_symbols":symbols,"affected_symbols":symbols,"likely_tests":symbols,"partial":{"type":"boolean"},"truncated":{"type":"boolean"},"warnings":array(string())}),
             &[
                 "changes",
                 "changed_symbols",

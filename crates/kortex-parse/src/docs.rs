@@ -23,8 +23,8 @@ const MAX_LINE: usize = 4000;
 const SOURCE_EXTENSIONS: &[&str] = &[
     "rs", "py", "pyi", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "kt", "kts", "swift", "scala",
     "lua", "sh", "bash", "zsh", "dart", "zig", "sql", "json", "yaml", "yml", "toml", "java", "cs",
-    "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "rb", "php", "gd", "tscn", "tres", "md", "rst",
-    "adoc", "txt", "html", "xml", "proto", "graphql", "gradle", "lock", "cfg", "ini", "mk",
+    "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "rb", "php", "gd", "godot", "tscn", "tres", "md",
+    "rst", "adoc", "txt", "html", "xml", "proto", "graphql", "gradle", "lock", "cfg", "ini", "mk",
     "cmake", "vue", "svelte",
 ];
 const NOT_SYMBOLS: &[&str] = &[
@@ -504,6 +504,10 @@ fn symbol_like(c: &str) -> Option<(Option<String>, String)> {
     if !(first.is_alphabetic() || first == '_') {
         return None;
     }
+    // Digests and similar identifiers are data, not declarations.
+    if c.len() >= 16 && c.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
     if !c.chars().all(|ch| {
         ch.is_alphanumeric() || matches!(ch, '_' | ':' | '.' | '#' | '$' | '-' | '/' | '<' | '>')
     }) {
@@ -536,7 +540,9 @@ fn symbol_like(c: &str) -> Option<(Option<String>, String)> {
         _ => Some((None, canonical)),
     }
 }
-fn path_like(c: &str) -> Option<(String, Option<String>)> {
+/// `(path, line, strong)`: strong paths have a known extension, an explicit `./`/`../` or a trailing
+/// slash. Extension-less multi-segment guesses (`crates/foo`) are weak and only kept when they resolve.
+fn path_like(c: &str) -> Option<(String, Option<String>, bool)> {
     let c = c.trim().trim_matches(['(', ')', ',', ';', '"', '\'']);
     if c.is_empty()
         || c.len() > 260
@@ -557,7 +563,12 @@ fn path_like(c: &str) -> Option<(String, Option<String>)> {
         _ => (path, line),
     };
     let path = path.trim_end_matches('/');
-    if path.is_empty() || path.contains(['*', '<', '>', '{', '}', '$', '|', '=', '?']) {
+    if path.is_empty()
+        || path.contains(['*', '<', '>', '{', '}', '$', '|', '=', '?'])
+        || path.starts_with(".git/")
+        || path.starts_with('/')
+        || path.contains('%')
+    {
         return None;
     }
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -565,11 +576,26 @@ fn path_like(c: &str) -> Option<(String, Option<String>)> {
         !stem.is_empty() && SOURCE_EXTENSIONS.contains(&ext.to_lowercase().as_str())
     });
     let dir_like = path.contains('/') && !path.starts_with('/') && !name.is_empty();
+    // Build output and dependency directories exist only after a build or install.
+    let generated = matches!(
+        path.split('/').next().unwrap_or(""),
+        "target"
+            | "dist"
+            | "build"
+            | "out"
+            | "node_modules"
+            | "vendor"
+            | "coverage"
+            | "tmp"
+            | "venv"
+            | ".venv"
+            | "__pycache__"
+    );
     if known_ext
         || (dir_like && c.ends_with('/'))
         || (path.starts_with("./") || path.starts_with("../"))
     {
-        Some((path.to_owned(), line))
+        Some((path.to_owned(), line, !generated))
     } else if dir_like
         && path.split('/').all(|p| {
             !p.is_empty()
@@ -579,7 +605,7 @@ fn path_like(c: &str) -> Option<(String, Option<String>)> {
         && path.matches('/').count() >= 2
     {
         // Multi-segment repository-relative paths such as `crates/kortex-parse`.
-        Some((path.to_owned(), line))
+        Some((path.to_owned(), line, false))
     } else {
         None
     }
@@ -593,6 +619,7 @@ struct Out<'a> {
     requirements: usize,
     limited: bool,
 }
+#[allow(clippy::too_many_arguments)]
 fn push_ref(
     out: &mut Out<'_>,
     file: &mut Sink,
@@ -647,7 +674,7 @@ fn scan_line(
     } else {
         "DOCUMENTS"
     };
-    let mention_kind = if requirement { "SPECIFIES" } else { "MENTIONS" };
+    let mention_kind = "MENTIONS";
     let bytes = text.as_bytes();
     let mut masked = vec![false; text.len()];
     // 1. Inline code spans: `x`, ``x``.
@@ -830,7 +857,7 @@ fn scan_line(
         }
         let offset = s + raw.find(trimmed).unwrap_or(0);
         if trimmed.contains('/') {
-            if let Some((path, line)) = path_like(trimmed)
+            if let Some((path, line, strong)) = path_like(trimmed)
                 && (path.contains('/') || path.starts_with('.'))
             {
                 push_ref(
@@ -838,7 +865,7 @@ fn scan_line(
                     file,
                     seen,
                     owner,
-                    doc_kind,
+                    if strong { doc_kind } else { mention_kind },
                     &path,
                     line.map(|l| format!("L{l}")),
                     base + offset,
@@ -847,7 +874,7 @@ fn scan_line(
             }
             continue;
         }
-        if let Some((path, line)) = path_like(trimmed)
+        if let Some((path, line, strong)) = path_like(trimmed)
             && trimmed.contains('.')
             && !trimmed.contains("::")
             && trimmed.matches('.').count() == 1
@@ -858,7 +885,7 @@ fn scan_line(
                 file,
                 seen,
                 owner,
-                doc_kind,
+                if strong { doc_kind } else { mention_kind },
                 &path,
                 line.map(|l| format!("L{l}")),
                 base + offset,
@@ -963,13 +990,13 @@ fn emit_code(
             end,
         );
     }
-    if let Some((path, line)) = path_like(content) {
+    if let Some((path, line, strong)) = path_like(content) {
         return push_ref(
             out,
             file,
             seen,
             owner,
-            kind,
+            if strong { kind } else { "MENTIONS" },
             &path,
             line.map(|l| format!("L{l}")),
             start,

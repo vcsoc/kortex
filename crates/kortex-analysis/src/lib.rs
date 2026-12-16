@@ -663,7 +663,12 @@ impl Service {
                             .and_then(|id| self.snapshot.symbol(id))
                     })
                     .collect();
-                json!({"symbol":symbol,"owner":symbol.owner_id.as_deref().and_then(|id|self.snapshot.symbol(id)),"callers":callers.into_iter().take(500).collect::<Vec<_>>(),"callees":callees.into_iter().take(500).collect::<Vec<_>>(),"tests":tests,"references":references.into_iter().take(500).collect::<Vec<_>>(),"types":types.into_iter().take(500).collect::<Vec<_>>(),"test_associations":test_associations})
+                let documentation = docs::documents_for(
+                    self,
+                    &std::collections::HashSet::from([symbol.symbol_id.as_str()]),
+                    &control,
+                )?;
+                json!({"symbol":symbol,"documentation":documentation,"owner":symbol.owner_id.as_deref().and_then(|id|self.snapshot.symbol(id)),"callers":callers.into_iter().take(500).collect::<Vec<_>>(),"callees":callees.into_iter().take(500).collect::<Vec<_>>(),"tests":tests,"references":references.into_iter().take(500).collect::<Vec<_>>(),"types":types.into_iter().take(500).collect::<Vec<_>>(),"test_associations":test_associations})
             }
             "impact" => {
                 let target = self.lookup_with_control(string(args, "symbol")?, &control)?;
@@ -711,7 +716,11 @@ impl Service {
                     .iter()
                     .filter_map(|r| self.snapshot.symbol(&r.symbol_id))
                     .collect();
-                json!({"target":target,"risk":if t.items.len()>100{"high"}else if t.items.len()>10{"medium"}else{"low"},"risk_is_heuristic":true,"direct":direct,"indirect":indirect,"partial":t.ambiguous_relationships>0 || t.unresolved_relationships>0,"traversal":t,"symbols":symbols,"likely_tests":tests,"likely_test_associations":likely_test_associations})
+                let mut reached: std::collections::HashSet<&str> =
+                    t.items.iter().map(|r| r.symbol_id.as_str()).collect();
+                reached.insert(target.symbol_id.as_str());
+                let affected_documents = docs::documents_for(self, &reached, &control)?;
+                json!({"affected_documents":affected_documents,"target":target,"risk":if t.items.len()>100{"high"}else if t.items.len()>10{"medium"}else{"low"},"risk_is_heuristic":true,"direct":direct,"indirect":indirect,"partial":t.ambiguous_relationships>0 || t.unresolved_relationships>0,"traversal":t,"symbols":symbols,"likely_tests":tests,"likely_test_associations":likely_test_associations})
             }
             "trace" => {
                 let from = self.lookup_with_control(string(args, "from")?, &control)?;
