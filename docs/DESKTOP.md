@@ -1,31 +1,44 @@
 # Graph explorer
 
-`kortex view [path]` opens the indexed graph in your browser. It works the same on Windows, macOS and Linux, needs no native toolkit, no installed companion binary, no Node build and no network: Kortex starts a small server bound to `127.0.0.1` and opens the default browser at a URL that contains a private session token. Run `kortex index .` first.
+`kortex view [path]` opens the indexed project in the **desktop app** (`kortex-viewer`, Tauri). It loads lazily from the SQLite index and never materialises the graph, so memory stays flat and every interaction is milliseconds on very large projects. Run `kortex index .` first. Indexes written before 0.1.6 get a small derived overview added once, automatically (about 5 s for a 85,000-symbol / 490,000-edge project; new indexes include it).
 
-The whole graph is never sent to the browser. The page starts with a practical overview (the top-level modules, or the files of a small project) and loads everything else on demand from the in-memory index:
+If the desktop app is not installed or cannot start (no WebKitGTK/WebView2, no display, SSH), `kortex view` says why and opens the same explorer in your browser instead, served from a loopback-only local server inside `kortex` (see below). `kortex view --browser` forces that mode, `--no-open` prints its URL without launching a browser, `--json` prints it as one JSON line, `--port N` fixes the port. `KORTEX_VIEWER=/path/to/kortex-viewer` selects a specific app build (an unset or missing path means none). The packaged installer installs `kortex-viewer` beside `kortex` when the archive contains it.
 
-- double-click a folder to replace it with its subfolders and files; double-click an opened group to collapse it;
-- **Show symbols** on a file loads its declarations; **Show neighbours** on any node loads its strongest callers/callees/imports/documentation links (the 60 most connected, with the total reported);
-- search (`/`) covers every file, folder and symbol in the graph; choosing a result opens the folders on the way to it and selects it, so deep symbols are one step away;
-- links between whatever is visible are recomputed from the full graph and aggregated onto the visible representative of each endpoint, so a collapsed module shows its real dependencies on the rest; toggle relationship kinds (calls, imports, documents, requirements…) in the header;
-- the details panel shows signature, doc comment, incoming/outgoing relationship counts, documents and requirements that reference the symbol, and a hash-checked 60-line source preview.
+## How it stays small and fast
 
-Each request takes milliseconds after the index is loaded once (about 3 s and 1.6 GB for an 85,000-symbol, 490,000-edge project). `kortex view --no-open` prints the URL without launching a browser (for SSH port forwarding or another browser); `--json` prints it as one JSON line; `--port N` fixes the port. The server stops when the tab is closed (no heartbeat for two minutes), after 15 minutes without the page being opened, or on Ctrl-C.
+- **Overview projection.** Publishing an index also writes one row per file and one aggregated row per (file, file, relationship kind): a few thousand rows for a large project. Opening the explorer reads only that (about 10 ms for 2,200 files / 30,000 file relationships) and builds the folder tree in memory (a few MB).
+- **Lazy loading.** The first screen is the top of the module tree (about 35 nodes for the athena project) plus the links between them, delivered with the page so no round trip is needed. Double-click a folder to replace it with its contents; **Show symbols** on a file loads its declarations; **Show neighbours** on any node loads its strongest relationships (at most 60, with the total reported). Search covers every file, folder and symbol; choosing a result opens the folders on the way to it and selects it.
+- **Aggregated links.** Relationships among whatever is visible are computed from the overview (folders/files) plus bounded indexed lookups (individually shown symbols, cached per symbol), then aggregated onto the visible representative of each endpoint, so a collapsed module shows its real dependencies. Toggle relationship kinds in the header.
+- **Bounded SQL.** Symbol-level reads are index seeks with row limits (never a `GROUP BY` over a hub's whole fan-in); degree counts are capped at 500; search scans a compact column-only projection and the OS page cache is warmed for it in the background when a project opens. Details show signature, doc comment, relationship counts, documents and requirements that reference the symbol, and a hash-checked 60-line source preview.
+- **Memory.** The viewer process holds the overview, one pinned read-only SQLite connection with a 16 MiB page cache and small per-symbol caches. Measured on a 2 GB index (2,219 files, 85,145 symbols, 491,351 relationships): about 16 MB resident when opened and 34 MB after heavy exploration, against 1.6 GB for loading the full snapshot.
 
-Security: loopback only; every request needs the session token; the Host header must be the loopback address and port (DNS-rebinding defence); a cross-origin `Origin` is refused; responses are `no-store`, `nosniff`, unframed, and the page runs under a Content-Security-Policy that forbids any network access except to the server itself. Source-derived text is rendered with `textContent`, never as HTML. The server only reads the index. Only open trusted local indexes.
+## Measured latency
 
-## Optional native desktop viewer
+Release build, Apple silicon, 2 GB athena index (single calls unless noted):
 
-`kortex view --native` launches the separate Tauri viewer, `kortex-viewer`, from beside `kortex` or `PATH`. It is optional and is not part of the packaged installer; the browser explorer above replaces it everywhere. Build it only where the Tauri 2 prerequisites exist (WebKitGTK 4.1 and GTK3 development packages on Linux, Xcode command-line tools on macOS, MSVC build tools and WebView2 on Windows), natively rather than cross-compiled:
+| Operation | Time |
+|---|---|
+| Open project (read overview, build tree) | 8–13 ms |
+| First screen: metadata, starter nodes, their links | 0.2 ms after open |
+| Open folder / list a file's symbols | 0.2–15 ms |
+| Search (compact projection, cache warmed) | 16–18 ms |
+| Symbol details with source preview | 0.5–5 ms |
+| Neighbours of a symbol (typical / worst hub, cold) | 0.3–20 ms / up to about 100 ms |
+| Links for 80 newly shown symbols / repeat | 54 ms / 2 ms |
+| Desktop app: data ready on page (injected, no IPC) | no IPC round trip; page start to drawn first frame 53–67 ms |
+
+The backend portion of the first view is about 10–13 ms. The remainder is WebKit's one-time canvas start-up (about 50 ms regardless of canvas size), so the window is created hidden, the first frame is drawn off-screen and the window is shown afterwards; it was on screen within 0.4 s of launching the process. `KORTEX_VIEWER_TIMING=1` makes the app print its own timings and any page errors to stderr. Extreme hubs (symbols with thousands of relationships) are the slowest interaction on a cold disk cache because their rows are scattered; typical symbols are well under 50 ms.
+
+## Browser fallback
+
+Same page, same protocol, no native toolkit. Security: loopback only; every request needs the per-session token in the URL; the Host header must be the loopback address and port (DNS-rebinding defence); a foreign `Origin` is refused; responses are `no-store`, `nosniff`, unframed; the page runs under a Content-Security-Policy that allows only its own scripts, styles and requests to the server; source-derived text is rendered with `textContent`, never as HTML. It stops when the tab is closed (no heartbeat for two minutes), after 15 minutes without the page being opened, or on Ctrl-C. The server only reads the index. Only open trusted local indexes.
+
+## Building the desktop app
+
+Native build with the Tauri 2 prerequisites (WebKitGTK 4.1 and GTK3 development packages on Linux, Xcode command-line tools on macOS, MSVC build tools and WebView2 on Windows); not cross-compiled:
 
 ```sh
 cargo build --release --locked -p kortex-cli -p kortex-viewer
 ```
 
-The native viewer shows an initial page of 180 symbols and 900 edges and re-reads the project snapshot for each request, which is slow and memory intensive on large projects. Windows and macOS native runtime validation is still pending.
-
-Native viewer behaviour: The initial atlas is a deterministic page of up to 180 symbols and 900 internal edges, not the entire dependency graph. Use a path prefix and Enter to narrow to a module. Press `/` to search across the project's index, click for a hash-checked source preview (60 lines, 500 characters per line, basic keyword and string highlighting), or double-click to focus across page boundaries. Drag nodes or the background, scroll to zoom, or use Fit. Filter edges by relationship. Impact walks upstream. To trace, select the caller, choose Trace from here, select a target and choose Trace to selection. Traversals use the selected hop limit. A missing path is not proof of independence.
-
-The visible viewer checks registry generations every five seconds. Refresh after edits to reassess freshness; reindex or run `kortex watch .` separately to publish changes. The viewer reads the local snapshot; this can be memory intensive on large projects. WebGL draws links when available, with a Canvas fallback.
-
-On Linux with WebKitWebDriver and a graphical session, run `python crates/kortex-viewer/smoke.py target/release` to exercise an isolated real index and the application webview. Windows and macOS still require native runtime validation.
+Keep both executables in the same directory. Windows and Linux native runtime validation of the app is still pending; the browser fallback is the cross-platform path. On Linux with WebKitWebDriver and a graphical session, `python crates/kortex-viewer/smoke.py target/release` exercises the real webview (it targets the previous interface and needs updating before it is used again).

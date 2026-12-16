@@ -247,6 +247,8 @@ impl Store {
             tx.execute_batch(sql).map_err(db_error)?;
         }
         timings.secondary_indexes_build = start.elapsed();
+        // After the indexes exist: the overview is aggregated with indexed joins.
+        crate::overview::write(&tx, &snapshot.generation_id)?;
         let start = Instant::now();
         tx.execute(
             "UPDATE generations SET status='committed',committed_at=datetime('now') WHERE id=?1",

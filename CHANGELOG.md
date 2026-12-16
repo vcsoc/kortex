@@ -2,7 +2,7 @@
 
 ## 0.1.6 - Languages, documentation knowledge and drift
 
-- `kortex view` now opens a lazy-loading, cross-platform browser explorer served from a loopback-only, token-protected local server (no native toolkit or companion binary; starts from the top-level modules and loads folders, symbols, neighbours and search results on demand). The Tauri viewer is opt-in via `--native`. Fixes `VIEWER_UNAVAILABLE` on installed machines, because the installer never shipped `kortex-viewer`.
+- `kortex view` opens the desktop app on a lazy, memory-lean `GraphView`: a precomputed per-file overview (written at publish; added once to older indexes) plus bounded indexed SQL, instead of loading the whole snapshot (athena: 16 MB resident vs 1.6 GB; open about 10 ms, interactions mostly under 20 ms). When the app is missing or cannot start, the same explorer opens in the browser from a loopback-only, token-protected local server. The installer now ships `kortex-viewer` beside `kortex`.
 
 - Index Kotlin, Swift, Scala, Lua, Bash, Dart, Zig and SQL (declarations, imports, calls, inheritance, named type uses, table reads/writes and foreign keys) and JSON/YAML/TOML structure without storing values.
 - Index documentation as data: Markdown, reStructuredText, AsciiDoc, plain text, HTML, DOCX/ODT/PPTX/XLSX/EPUB/RTF, PDF and legacy DOC through bounded in-process extraction with zip-bomb, page, size and encryption limits.

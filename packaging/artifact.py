@@ -17,6 +17,8 @@ from bundle_inputs import collect_notices, collect_web_assets
 parser = argparse.ArgumentParser()
 parser.add_argument("--development", action="store_true", help="Private smoke archive, not an approved release")
 parser.add_argument("--binary", default="target/release/kortex.exe" if os.name == "nt" else "target/release/kortex")
+parser.add_argument("--viewer", default="target/release/kortex-viewer.exe" if os.name == "nt" else "target/release/kortex-viewer",
+                    help="Optional desktop app, packaged beside kortex when the file exists")
 parser.add_argument("--output", default="target/artifacts")
 parser.add_argument("--web-assets", type=pathlib.Path, help="Explicit prebuilt dist directory; no build or download is performed")
 parser.add_argument("--project-root", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parent.parent,
@@ -46,6 +48,9 @@ name = f"kortex-{version}-{host}" + ("-development" if args.development else "")
 files = {"kortex.exe" if os.name == "nt" else "kortex": binary.read_bytes(),
          "README.md": (project / "README.md").read_bytes(),
          "kortex.cdx.json": sbom.read_bytes()}
+viewer = pathlib.Path(args.viewer)
+if viewer.is_file():
+    files[viewer.name] = viewer.read_bytes()
 license_path = project / "LICENSE"
 files[license_path.name] = license_path.read_bytes()
 for path in sorted((project / "docs").iterdir()):

@@ -34,6 +34,9 @@ def install(archive, expected_sha256, destination):
         raise ValueError("archive SHA-256 mismatch or archive exceeds limit")
     import io
     binary_name = "kortex.exe" if os.name == "nt" else "kortex"
+    # Optional desktop app, installed beside kortex when the archive carries it.
+    viewer_name = "kortex-viewer.exe" if os.name == "nt" else "kortex-viewer"
+    viewer = None
     payload = None
     guide = None
     if zipfile.is_zipfile(io.BytesIO(data)):
@@ -43,6 +46,12 @@ def install(archive, expected_sha256, destination):
                 raise ValueError("archive must contain one bounded regular Kortex binary")
             with package.open(matches[0]) as member:
                 payload = member.read(MAX_BINARY + 1)
+            viewers = [m for m in package.infolist() if len(pathlib.PurePosixPath(m.filename).parts) == 2 and pathlib.PurePosixPath(m.filename).name == viewer_name]
+            if len(viewers) > 1 or any(v.is_dir() or stat.S_ISLNK(v.external_attr >> 16) or v.file_size > MAX_BINARY for v in viewers):
+                raise ValueError("archive contains an invalid or duplicate desktop app")
+            if viewers:
+                with package.open(viewers[0]) as member:
+                    viewer = member.read(MAX_BINARY + 1)
             guides = [m for m in package.infolist() if len(pathlib.PurePosixPath(m.filename).parts) == 3 and pathlib.PurePosixPath(m.filename).parts[1:] == ("docs", "QUICKSTART.html")]
             if len(guides) > 1 or any(g.is_dir() or stat.S_ISLNK(g.external_attr >> 16) or g.file_size > MAX_GUIDE for g in guides):
                 raise ValueError("archive contains invalid or duplicate quick-start pages")
@@ -59,6 +68,15 @@ def install(archive, expected_sha256, destination):
                 raise ValueError("binary could not be read")
             with member:
                 payload = member.read(MAX_BINARY + 1)
+            viewers = [m for m in package if len(pathlib.PurePosixPath(m.name).parts) == 2 and pathlib.PurePosixPath(m.name).name == viewer_name]
+            if len(viewers) > 1 or any(not v.isfile() or v.size > MAX_BINARY for v in viewers):
+                raise ValueError("archive contains an invalid or duplicate desktop app")
+            if viewers:
+                member = package.extractfile(viewers[0])
+                if member is None:
+                    raise ValueError("desktop app could not be read")
+                with member:
+                    viewer = member.read(MAX_BINARY + 1)
             guides = [m for m in package.getmembers() if len(pathlib.PurePosixPath(m.name).parts) == 3 and pathlib.PurePosixPath(m.name).parts[1:] == ("docs", "QUICKSTART.html")]
             if len(guides) > 1 or any(not g.isfile() or g.size > MAX_GUIDE for g in guides):
                 raise ValueError("archive contains invalid or duplicate quick-start pages")
@@ -72,14 +90,19 @@ def install(archive, expected_sha256, destination):
         raise ValueError("quick-start page exceeds limit")
     if not payload or len(payload) > MAX_BINARY:
         raise ValueError("binary is empty or exceeds limit")
+    if viewer is not None and (not viewer or len(viewer) > MAX_BINARY):
+        raise ValueError("desktop app is empty or exceeds limit")
     # The destination is explicitly chosen and must already exist; never replace
     # an existing executable or alter a user's PATH/configuration implicitly.
     if not destination.is_dir() or destination.is_symlink():
         raise ValueError("destination must be an existing directory, not an alias")
     target = destination / binary_name
     guide_target = destination / "kortex-quickstart.html"
+    viewer_target = destination / viewer_name
     if guide is not None and (guide_target.exists() or guide_target.is_symlink()):
         raise FileExistsError(f"quick-start page already exists: {guide_target}")
+    if viewer is not None and (viewer_target.exists() or viewer_target.is_symlink()):
+        raise FileExistsError(f"desktop app already exists: {viewer_target}")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
@@ -90,6 +113,9 @@ def install(archive, expected_sha256, destination):
     except BaseException:
         # Do not remove a path after a failure: another actor may have replaced it.
         raise
+    if viewer is not None:
+        with os.fdopen(os.open(viewer_target, flags, 0o700), "wb") as output:
+            output.write(viewer)
     if guide is not None:
         # Exclusive creation refuses both existing files and final-component aliases.
         with os.fdopen(os.open(guide_target, flags, 0o600), "wb") as output:

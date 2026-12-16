@@ -24,12 +24,14 @@ fn kortex(root: &std::path::Path) -> Command {
     c.current_dir(root)
         .env("KORTEX_REGISTRY", root.join("registry.db"))
         // A native viewer must never be launched by tests, even if one is installed.
-        .env("PATH", "");
+        .env("PATH", "")
+        // Never launch a real desktop window from tests, even if one is built next to the binary.
+        .env("KORTEX_VIEWER", root.join("no-such-viewer"));
     c
 }
 fn start(root: &std::path::Path) -> Server {
     let mut child = kortex(root)
-        .args(["view", "--no-open", "--json"])
+        .args(["view", "--browser", "--no-open", "--json"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -152,6 +154,10 @@ fn browser_explorer_loads_lazily_and_refuses_untrusted_requests() {
     let mut page = String::new();
     raw.read_to_string(&mut page).unwrap();
     assert!(page.contains("Content-Security-Policy: default-src 'none'"));
+    assert!(
+        page.contains("script-src 'self'"),
+        "no inline script is ever allowed"
+    );
     assert!(page.contains("Cache-Control: no-store"));
     assert!(page.contains("Kortex graph explorer"));
 
@@ -281,7 +287,7 @@ fn browser_explorer_loads_lazily_and_refuses_untrusted_requests() {
 }
 
 #[test]
-fn view_defaults_to_the_browser_explorer_and_native_is_explicit() {
+fn view_falls_back_to_the_browser_when_the_desktop_app_is_unavailable() {
     let d = support::tempdir().unwrap();
     let root = d.path();
     fs::write(root.join("a.py"), "def f():\n    pass\n").unwrap();
@@ -293,11 +299,31 @@ fn view_defaults_to_the_browser_explorer_and_native_is_explicit() {
             .status
             .success()
     );
-    // Default: browser explorer, with no native viewer anywhere (PATH is empty in these tests).
+    // Default mode wants the desktop app; with PATH empty and none beside the test binary it
+    // must say so and still open the graph in the browser explorer.
     let mut child = kortex(root)
-        .args(["view", "--no-open", "--json"])
+        .args(["view", "--no-open"])
+        .args(["--json"])
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // --no-open never tries the desktop app; run once more without it to see the fallback notice.
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).expect(&line)["mode"],
+        "browser"
+    );
+    let mut child = kortex(root)
+        .args(["view", "--json"])
+        .env("BROWSER", "true")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let mut line = String::new();
@@ -305,18 +331,92 @@ fn view_defaults_to_the_browser_explorer_and_native_is_explicit() {
         .read_line(&mut line)
         .unwrap();
     let _ = child.kill();
-    let _ = child.wait();
-    let v: Value = serde_json::from_str(&line).expect(&line);
-    assert_eq!(v["mode"], "browser");
-    // Asking for the native viewer when it is missing is a clear, actionable error.
-    let out = kortex(root)
-        .args(["view", "--native", "--json"])
-        .output()
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
         .unwrap();
-    assert!(!out.status.success());
-    let err = String::from_utf8_lossy(&out.stdout);
+    let _ = child.wait();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).expect(&line)["mode"],
+        "browser"
+    );
     assert!(
-        err.contains("VIEWER_UNAVAILABLE") && err.contains("Omit --native"),
+        err.contains("kortex-viewer) is not installed; opening the browser explorer instead"),
         "{err}"
     );
+}
+
+#[test]
+fn an_index_from_before_the_overview_is_upgraded_once_and_then_opens_from_it() {
+    let d = support::tempdir().unwrap();
+    let root = d.path();
+    fs::write(root.join("a.py"), "def f():\n    pass\n").unwrap();
+    assert!(
+        kortex(root)
+            .args(["index", ".", "--json"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    // Simulate an older index by dropping the projection tables.
+    let db = fs::read_dir(root.join(".kortex")).unwrap().count();
+    assert!(db > 0);
+    let conn = rusqlite::Connection::open(root.join(".kortex/index.db")).unwrap();
+    conn.execute_batch(
+        "DROP TABLE graph_file_edge; DROP TABLE graph_file; DROP TABLE graph_overview_meta;",
+    )
+    .unwrap();
+    drop(conn);
+    let mut child = kortex(root)
+        .args(["view", "--browser", "--no-open", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let _ = child.kill();
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    let _ = child.wait();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).expect(&line)["mode"],
+        "browser"
+    );
+    assert!(
+        err.contains("Added the graph overview to this index"),
+        "{err}"
+    );
+    // Second open needs no upgrade.
+    let mut child = kortex(root)
+        .args(["view", "--browser", "--no-open", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let _ = child.kill();
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    let _ = child.wait();
+    assert!(!err.contains("Added the graph overview"), "{err}");
 }

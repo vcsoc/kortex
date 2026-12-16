@@ -3,7 +3,6 @@ mod changes;
 mod contracts;
 mod docs;
 mod execution;
-mod explorer;
 mod intelligence;
 #[cfg(test)]
 mod intelligence_tests;
@@ -12,7 +11,6 @@ mod rules;
 mod test_map;
 pub use read_service::ReadService;
 
-pub use explorer::{Explorer, PAGE_HTML as EXPLORER_HTML, route as explorer_route};
 #[cfg(test)]
 mod read_query_tests;
 #[cfg(test)]
@@ -824,6 +822,43 @@ impl Service {
         ))?;
         self.change_analysis(args, &control)
     }
+}
+/// Open the lazy graph view of a registered repository: one pinned read-only connection and a
+/// small overview projection, never the full snapshot. Errors with `OVERVIEW_MISSING` for an
+/// index that predates the overview (call [`ensure_graph_overview`] first).
+pub fn open_graph_view(
+    repo_id: &str,
+    authorized_root: &Path,
+    config_path: Option<&Path>,
+) -> Result<kortex_storage::graphview::GraphView> {
+    let (root, config) = resolve_registered_selection(repo_id, authorized_root, config_path)?;
+    let (root, store) = open_store_at_root(&root, &config)?;
+    kortex_storage::graphview::GraphView::open(
+        store,
+        root,
+        &config.index.storage,
+        config.repository.max_file_size_bytes,
+    )
+}
+/// Add the graph overview to an index published before it existed (derived data only).
+/// Returns whether anything was built. Takes the writer lock briefly.
+pub fn ensure_graph_overview(
+    repo_id: &str,
+    authorized_root: &Path,
+    config_path: Option<&Path>,
+) -> Result<bool> {
+    let (root, config) = resolve_registered_selection(repo_id, authorized_root, config_path)?;
+    {
+        let (_, store) = open_store_at_root(&root, &config)?;
+        store.read_session()?;
+        if store.has_graph_overview()? {
+            return Ok(false);
+        }
+    }
+    // The same writable open the indexer uses for an existing index.
+    let mut store = Store::open_with_storage(&root, &config.index.storage, true)?;
+    let lock = store.writer_lock()?;
+    store.ensure_graph_overview(&lock)
 }
 fn open_store_at_root(root: &Path, config: &Config) -> Result<(PathBuf, Store)> {
     config.validate()?;

@@ -1,11 +1,12 @@
-//! Browser fallback for `kortex view`: a loopback-only, dependency-free local server.
+//! Browser fallback for `kortex view` when the desktop app is unavailable: a loopback-only,
+//! dependency-free local server over the same lazy `GraphView` the desktop app uses.
 //!
 //! Works wherever a browser does (Windows, macOS, Linux, over SSH with port forwarding) and needs
 //! no native toolkit. Security model: binds 127.0.0.1 only; every request needs a per-session random
 //! token; the Host header must name the loopback address and port (DNS-rebinding defence); a present
 //! Origin must be this server; responses are never cached or framed; the server only reads the index.
-use kortex_analysis::{EXPLORER_HTML, Explorer, Service, explorer_route};
 use kortex_core::{Error, Result};
+use kortex_storage::graphview::{GraphView, route as graph_route};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -152,7 +153,7 @@ fn respond(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]
         body.len()
     );
     if csp {
-        head.push_str("Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n");
+        head.push_str("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n");
     }
     head.push_str("\r\n");
     let _ = stream.write_all(head.as_bytes());
@@ -169,7 +170,11 @@ fn error(stream: &mut TcpStream, status: &str, code: &str, message: &str) {
     );
 }
 
-fn handle(stream: &mut TcpStream, explorer: &Explorer<'_>, token: &str, port: u16, seen: &Seen) {
+const INDEX: &str = include_str!("../../kortex-viewer/ui/index.html");
+const APP_JS: &str = include_str!("../../kortex-viewer/ui/app.js");
+const STYLE: &str = include_str!("../../kortex-viewer/ui/style.css");
+
+fn handle(stream: &mut TcpStream, view: &Mutex<GraphView>, token: &str, port: u16, seen: &Seen) {
     let Ok(Some(req)) = read_request(stream) else {
         return error(
             stream,
@@ -209,16 +214,48 @@ fn handle(stream: &mut TcpStream, explorer: &Explorer<'_>, token: &str, port: u1
         );
     }
     seen.touch(req.path == "/api/ping" || req.path.starts_with("/api/"));
-    if req.method == "GET" && req.path == "/" {
-        return respond(
-            stream,
-            "200 OK",
-            "text/html; charset=utf-8",
-            EXPLORER_HTML.as_bytes(),
-            true,
-        );
+    if req.method == "GET" {
+        match req.path.as_str() {
+            "/" => {
+                let page = INDEX.replace("__KEY__", token);
+                return respond(
+                    stream,
+                    "200 OK",
+                    "text/html; charset=utf-8",
+                    page.as_bytes(),
+                    true,
+                );
+            }
+            "/app.js" => {
+                return respond(
+                    stream,
+                    "200 OK",
+                    "text/javascript; charset=utf-8",
+                    APP_JS.as_bytes(),
+                    false,
+                );
+            }
+            "/style.css" => {
+                return respond(
+                    stream,
+                    "200 OK",
+                    "text/css; charset=utf-8",
+                    STYLE.as_bytes(),
+                    false,
+                );
+            }
+            _ => {}
+        }
     }
-    match explorer_route(explorer, &req.method, &req.path, &req.query, &req.body) {
+    let Ok(view) = view.lock() else {
+        return error(
+            stream,
+            "500 Internal Server Error",
+            "INTERNAL_STATE",
+            "view lock poisoned",
+        );
+    };
+    match graph_route(&view, &req.method, &req.path, &req.query, &req.body) {
         Ok(v) => respond(
             stream,
             "200 OK",
@@ -275,7 +312,7 @@ pub(crate) fn open_browser(url: &str) -> bool {
     cmd.spawn().is_ok()
 }
 
-pub(crate) fn run(service: &Service, port: u16, open: bool, json_output: bool) -> Result<()> {
+pub(crate) fn run(view: GraphView, port: u16, open: bool, json_output: bool) -> Result<()> {
     let listener =
         TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).map_err(|e| {
             Error::new(
@@ -284,33 +321,22 @@ pub(crate) fn run(service: &Service, port: u16, open: bool, json_output: bool) -
                 1,
             )
         })?;
-    listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
     let token = token();
-    let started = Instant::now();
-    eprintln!("Indexing graph for browsing…");
-    let explorer = Explorer::new(
-        &service.snapshot,
-        service.root.clone(),
-        service.config.repository.max_file_size_bytes,
-        service.freshness()?,
-    );
+    let meta: Value = view.meta();
     let url = format!("http://127.0.0.1:{port}/?k={token}");
-    let meta: Value = explorer.meta();
     if json_output {
         println!(
             "{}",
-            json!({"mode":"browser","url":url,"repo":meta["name"],"files":meta["files"],"symbols":meta["symbols"],"ready_ms":started.elapsed().as_millis() as u64})
+            json!({"mode":"browser","url":url,"repo":meta["name"],"files":meta["files"],"symbols":meta["symbols"]})
         );
     } else {
-        println!(
-            "Kortex graph explorer ready in {:.1}s: {url}",
-            started.elapsed().as_secs_f64()
-        );
+        println!("Kortex graph explorer: {url}");
         println!(
             "Loopback only; the link contains a private session token. It stops when the tab is closed or on Ctrl-C."
         );
     }
+    let view = Mutex::new(view);
     let opened = open && open_browser(&url);
     if open && !opened {
         eprintln!("No default browser could be launched; open the URL above manually.");
@@ -320,30 +346,38 @@ pub(crate) fn run(service: &Service, port: u16, open: bool, json_output: bool) -
         page_opened: AtomicBool::new(false),
     };
     let stop = AtomicBool::new(false);
+    listener.set_nonblocking(false)?;
+    let wake = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     std::thread::scope(|scope| {
+        // Watchdog: the accept loop blocks (no polling latency); this wakes it to exit when idle.
+        scope.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(500));
+                let idle = seen.last.lock().map(|t| t.elapsed()).unwrap_or_default();
+                let limit = if seen.page_opened.load(Ordering::Relaxed) {
+                    TAB_GONE
+                } else {
+                    NEVER_OPENED
+                };
+                if idle > limit {
+                    stop.store(true, Ordering::Relaxed);
+                    let _ = TcpStream::connect_timeout(&wake, Duration::from_secs(1));
+                }
+            }
+        });
         while !stop.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
-                    let (explorer, token, seen) = (&explorer, token.as_str(), &seen);
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let (view, token, seen) = (&view, token.as_str(), &seen);
                     scope.spawn(move || {
-                        let _ = stream.set_nonblocking(false);
                         let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
-                        handle(&mut stream, explorer, token, port, seen);
+                        handle(&mut stream, view, token, port, seen);
                     });
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-                Err(_) => std::thread::sleep(Duration::from_millis(100)),
-            }
-            let idle = seen.last.lock().map(|t| t.elapsed()).unwrap_or_default();
-            let limit = if seen.page_opened.load(Ordering::Relaxed) {
-                TAB_GONE
-            } else {
-                NEVER_OPENED
-            };
-            if idle > limit {
-                stop.store(true, Ordering::Relaxed);
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
             }
         }
     });

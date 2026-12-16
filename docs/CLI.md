@@ -1,6 +1,6 @@
 # CLI 0.1.6
 
-Use `kortex index . [--verify]` for a human summary, `kortex view [path]` for the [lazy-loading browser graph explorer](DESKTOP.md), and `kortex setup [--dry-run]` for [agent integrations](HARNESSES.md).
+Use `kortex index . [--verify]` for a human summary, `kortex view [path]` for the [lazy-loading graph explorer](DESKTOP.md) (desktop app, browser fallback), and `kortex setup [--dry-run]` for [agent integrations](HARNESSES.md).
 
 Run `kortex --help` and `kortex COMMAND --help` for the actual Clap contract. Global `--repo PATH|ID`, `--config PATH`, and `--json` work before or after subcommands. Without `--repo`, the nearest indexed current-directory ancestor is used; otherwise a single registered repository can be selected. Multiple registry entries require explicit selection.
 

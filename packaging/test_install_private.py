@@ -67,6 +67,23 @@ class InstallPrivateTests(unittest.TestCase):
         install(path, digest, self.destination)
         self.assertEqual(guide.read_bytes(), b"offline guide")
 
+    def test_desktop_app_is_installed_beside_the_binary_and_never_overwritten(self):
+        viewer = "kortex-viewer.exe" if os.name == "nt" else "kortex-viewer"
+        path, digest = self.tar([("private/" + self.binary, b"cli", tarfile.REGTYPE),
+                                 ("private/" + viewer, b"desktop app", tarfile.REGTYPE)])
+        (self.destination / viewer).write_bytes(b"existing")
+        with self.assertRaises(FileExistsError):
+            install(path, digest, self.destination)
+        self.assertFalse((self.destination / self.binary).exists())
+        (self.destination / viewer).unlink()
+        install(path, digest, self.destination)
+        self.assertEqual((self.destination / viewer).read_bytes(), b"desktop app")
+        # A duplicate or symlinked desktop app is refused like any other member.
+        dup, dup_digest = self.tar([("private/" + self.binary, b"cli", tarfile.REGTYPE),
+                                    ("a/" + viewer, b"x", tarfile.REGTYPE), ("b/" + viewer, b"y", tarfile.REGTYPE)])
+        with self.assertRaises(ValueError):
+            install(dup, dup_digest, self.root / "bin")
+
     def test_explicit_browser_open_uses_local_file_url(self):
         path, digest = self.tar([("private/" + self.binary, b"inert", tarfile.REGTYPE),
                                  ("private/docs/QUICKSTART.html", b"offline guide", tarfile.REGTYPE)])

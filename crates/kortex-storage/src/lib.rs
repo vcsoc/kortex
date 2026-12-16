@@ -1,8 +1,11 @@
 //! SQLite generation store. Commit publishes all graph/FTS records atomically.
 /// Explicit scratch-only API. Not used by default Store, CLI or indexer.
 pub mod experimental;
+pub mod graphview;
 pub mod location;
 mod maintenance;
+mod overview;
+pub use overview::STRUCTURAL_KINDS;
 mod publication;
 mod reads;
 pub use reads::{

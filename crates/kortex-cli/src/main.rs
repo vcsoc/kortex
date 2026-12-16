@@ -101,13 +101,13 @@ enum Command {
     Status {
         path: Option<PathBuf>,
     },
-    /// Explore the indexed graph in your browser (lazy-loaded; no native toolkit needed).
+    /// Explore the indexed graph in the desktop app (browser explorer if the app is unavailable).
     View {
         #[arg(default_value = ".", conflicts_with = "repo")]
         path: PathBuf,
-        /// Use the optional native desktop viewer (kortex-viewer) instead of the browser explorer.
-        #[arg(long, conflicts_with = "no_open")]
-        native: bool,
+        /// Use the browser explorer instead of the desktop app.
+        #[arg(long)]
+        browser: bool,
         /// Start the browser explorer and print its URL without launching a browser.
         #[arg(long)]
         no_open: bool,
@@ -278,8 +278,12 @@ enum ConfigCommand {
     Validate,
     Path,
 }
-/// The desktop viewer beside this executable, else anywhere on `PATH`.
+/// The desktop app: `KORTEX_VIEWER` (authoritative when set), else beside this executable, else `PATH`.
 fn find_viewer() -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("KORTEX_VIEWER") {
+        let explicit = PathBuf::from(explicit);
+        return explicit.is_file().then_some(explicit);
+    }
     let name = format!("kortex-viewer{}", std::env::consts::EXE_SUFFIX);
     let beside = std::env::current_exe().ok()?.with_file_name(&name);
     if beside.is_file() {
@@ -379,7 +383,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::View {
             path,
-            native,
+            browser,
             no_open,
             port,
         } => {
@@ -391,47 +395,44 @@ fn run(cli: Cli) -> Result<()> {
             let (root, _) = resolve_selection(Some(selector), cli.config.as_deref())?;
             let id = kortex_core::id(&["repository", &kortex_core::public_path(&root)]);
             ReadService::open_registered(&id, &root, cli.config.as_deref())?;
-            // The browser explorer is the default: it needs only a browser, loads the graph lazily
-            // and behaves the same on Windows, macOS and Linux. The Tauri viewer is opt-in because
-            // it needs a desktop toolkit (WebKitGTK/WebView2) that not every machine has.
-            if native {
-                let viewer = find_viewer().ok_or_else(|| {
-                    Error::new(
-                        "VIEWER_UNAVAILABLE",
-                        "kortex-viewer is not installed beside kortex or on PATH. Omit --native to use the browser explorer.",
-                        2,
-                    )
-                })?;
-                let status = std::process::Command::new(&viewer)
-                    .arg(&id)
-                    .status()
-                    .map_err(|e| {
-                        Error::new(
-                            "VIEWER_UNAVAILABLE",
-                            format!(
-                                "Cannot launch {}: {e}. Omit --native to use the browser explorer.",
-                                viewer.display()
-                            ),
-                            2,
-                        )
-                    })?;
-                if !status.success() {
-                    return Err(Error::new(
-                        "VIEWER_FAILED",
-                        format!(
-                            "Viewer exited with {status}. Omit --native to use the browser explorer."
-                        ),
-                        1,
-                    ));
-                }
-                if output {
-                    emit(json!({"repo_id":id,"closed":true}), true);
-                }
-                return Ok(());
+            // Indexes from before the overview projection get it added once (derived data only);
+            // from then on opening a project reads a few thousand rows, not the whole graph.
+            let started = std::time::Instant::now();
+            if kortex_analysis::ensure_graph_overview(&id, &root, cli.config.as_deref())? {
+                eprintln!(
+                    "Added the graph overview to this index ({:.1}s, one time).",
+                    started.elapsed().as_secs_f64()
+                );
             }
-            let service =
-                kortex_analysis::Service::open_registered(&id, &root, cli.config.as_deref())?;
-            explore::run(&service, port, !no_open, output)?;
+            // The desktop app is the primary explorer. If it is not installed or cannot start
+            // (no WebKitGTK/WebView2, no display), fall back to the same view in a browser.
+            let mut fallback = None;
+            if !browser && !no_open {
+                match find_viewer() {
+                    Some(viewer) => match std::process::Command::new(&viewer).arg(&id).status() {
+                        Ok(status) if status.success() => {
+                            if output {
+                                emit(json!({"repo_id":id,"closed":true}), true);
+                            }
+                            return Ok(());
+                        }
+                        Ok(status) => {
+                            fallback = Some(format!("the desktop app exited with {status}"))
+                        }
+                        Err(e) => {
+                            fallback = Some(format!("cannot launch {}: {e}", viewer.display()))
+                        }
+                    },
+                    None => {
+                        fallback = Some("the desktop app (kortex-viewer) is not installed".into())
+                    }
+                }
+            }
+            if let Some(reason) = fallback {
+                eprintln!("{reason}; opening the browser explorer instead.");
+            }
+            let view = kortex_analysis::open_graph_view(&id, &root, cli.config.as_deref())?;
+            explore::run(view, port, !no_open, output)?;
         }
         Command::Dashboard { path, check } => {
             if cli.repo.is_some() {
