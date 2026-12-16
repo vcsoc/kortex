@@ -28,6 +28,7 @@ tree-sitter-javascript = "0.25"
 tree-sitter-go = "0.25"
 kortex-core = { version = "0.1.0", path = "crates/kortex-core" }
 kortex-config = { version = "0.1.0", path = "crates/kortex-config" }
+kortex-docs = { version = "0.1.0", path = "crates/kortex-docs" }
 kortex-repo = { version = "0.1.0", path = "crates/kortex-repo" }
 kortex-parse = { version = "0.1.0", path = "crates/kortex-parse" }
 kortex-languages = { version = "0.1.0", path = "crates/kortex-languages" }

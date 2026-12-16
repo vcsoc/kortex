@@ -24,6 +24,20 @@ tree-sitter-cpp = "=0.23.4"
 tree-sitter-ruby = "=0.23.1"
 tree-sitter-php = "=0.25.1"
 
+# Audited grammar metadata: MIT; no optional features or runtime downloads.
+tree-sitter-kotlin-ng = "=1.1.0"
+tree-sitter-swift = "=0.7.4"
+tree-sitter-scala = "=0.26.15"
+tree-sitter-lua = "=0.5.0"
+tree-sitter-bash = "=0.25.1"
+tree-sitter-dart = "=0.3.0"
+tree-sitter-zig = "=1.1.2"
+tree-sitter-sequel = "=0.3.13"
+tree-sitter-json = "=0.24.8"
+tree-sitter-yaml = "=0.7.2"
+tree-sitter-toml-ng = "=0.7.0"
+tree-sitter-html = "=0.23.2"
+
 [dev-dependencies]
 tempfile.workspace = true
 
