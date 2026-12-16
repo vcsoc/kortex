@@ -106,6 +106,20 @@ pub fn root(path: &Path) -> Result<PathBuf> {
     }
     Ok(canonical)
 }
+/// Lockfiles and minified data are generated, not authored configuration.
+fn machine_generated(path: &str) -> bool {
+    let name = Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    name.ends_with("-lock.json")
+        || name.ends_with(".min.json")
+        || matches!(
+            name,
+            "Cargo.lock" | "composer.lock" | "poetry.lock" | "uv.lock" | "Pipfile.lock"
+        )
+        || name.ends_with(".lock")
+}
 pub fn language(path: &str) -> Option<&'static str> {
     match Path::new(path).extension()?.to_str()? {
         "rs" => Some("rust"),
@@ -122,6 +136,17 @@ pub fn language(path: &str) -> Option<&'static str> {
         "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => Some("cpp"),
         "rb" | "rake" | "gemspec" => Some("ruby"),
         "php" | "phtml" => Some("php"),
+        "kt" | "kts" => Some("kotlin"),
+        "swift" => Some("swift"),
+        "scala" | "sc" => Some("scala"),
+        "lua" => Some("lua"),
+        "sh" | "bash" | "zsh" => Some("bash"),
+        "dart" => Some("dart"),
+        "zig" => Some("zig"),
+        "sql" => Some("sql"),
+        "json" if !machine_generated(path) => Some("json"),
+        "yaml" | "yml" => Some("yaml"),
+        "toml" if !machine_generated(path) => Some("toml"),
         _ => None,
     }
 }

@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use tree_sitter::Node;
 
 pub(super) fn supports(lang: &str) -> bool {
-    matches!(lang, "java" | "csharp" | "c" | "cpp" | "ruby" | "php")
+    matches!(lang, "java" | "csharp" | "c" | "cpp" | "ruby" | "php") || super::broad::supports(lang)
 }
 pub(super) fn canonical(name: &str) -> String {
     name.trim_start_matches('\\').replace(['.', '\\'], "::")
@@ -18,6 +18,9 @@ pub(super) fn extract(
     file: &mut Sink,
     owner: &str,
 ) -> Result<()> {
+    if super::broad::supports(&file.language) {
+        return super::broad::extract(root, source, repo, file, owner);
+    }
     let mut namespace = String::new();
     // Java package and file-scoped C#/PHP namespaces affect sibling declarations.
     let mut c = root.walk();
@@ -114,7 +117,7 @@ fn declarator_name(mut n: Node<'_>) -> Option<Node<'_>> {
     None
 }
 #[allow(clippy::too_many_arguments)]
-fn add(
+pub(super) fn add(
     n: Node<'_>,
     name: Node<'_>,
     kind: &str,
@@ -185,7 +188,7 @@ fn add(
     })?;
     Ok(symbol_id)
 }
-fn import(
+pub(super) fn import(
     file: &mut Sink,
     n: Node<'_>,
     owner: &str,
@@ -203,7 +206,13 @@ fn import(
         span(n),
     )
 }
-fn reference(file: &mut Sink, n: Node<'_>, owner: &str, full: &str, kind: &str) -> Result<()> {
+pub(super) fn reference(
+    file: &mut Sink,
+    n: Node<'_>,
+    owner: &str,
+    full: &str,
+    kind: &str,
+) -> Result<()> {
     let full = canonical(full);
     if full.contains(['(', ')', '[', ']', ' ', '\n', '<', '>']) || full.is_empty() {
         return Ok(());

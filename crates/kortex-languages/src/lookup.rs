@@ -44,7 +44,10 @@ impl<'a> Lookup<'a> {
             if let Some(parent) = Path::new(&file.path).parent() {
                 index.directories.entry(parent).or_default().push(file);
             }
-            if matches!(file.language.as_str(), "java" | "csharp" | "php") {
+            if matches!(
+                file.language.as_str(),
+                "java" | "csharp" | "php" | "kotlin" | "scala"
+            ) {
                 let mut modules = std::collections::BTreeSet::new();
                 let namespace = file
                     .symbols

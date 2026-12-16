@@ -464,7 +464,7 @@ fn accepts(kind: &str, s: &Symbol) -> bool {
         ),
         "READS" | "WRITES" => matches!(
             s.kind.as_str(),
-            "variable" | "constant" | "field" | "property"
+            "variable" | "constant" | "field" | "property" | "table" | "view"
         ),
         "REFERENCES" => !matches!(
             s.kind.as_str(),

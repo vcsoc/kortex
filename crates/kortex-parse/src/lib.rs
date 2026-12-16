@@ -9,6 +9,8 @@ use std::{
 };
 use tree_sitter::{Language, Node, ParseOptions, Parser};
 mod bounds;
+mod broad;
+mod config;
 #[cfg(test)]
 mod emission_tests;
 mod extended;
@@ -47,6 +49,17 @@ impl LanguageProvider for Provider {
             "cpp" => &["cc", "cpp", "cxx", "hpp", "hh", "hxx"],
             "ruby" => &["rb", "rake", "gemspec"],
             "php" => &["php", "phtml"],
+            "kotlin" => &["kt", "kts"],
+            "swift" => &["swift"],
+            "scala" => &["scala", "sc"],
+            "lua" => &["lua"],
+            "bash" => &["sh", "bash", "zsh"],
+            "dart" => &["dart"],
+            "zig" => &["zig"],
+            "sql" => &["sql"],
+            "json" => &["json"],
+            "yaml" => &["yaml", "yml"],
+            "toml" => &["toml"],
             _ => &[],
         }
     }
@@ -84,6 +97,17 @@ fn grammar(lang: &str, path: &str) -> Result<Language> {
         "cpp" => tree_sitter_cpp::LANGUAGE.into(),
         "ruby" => tree_sitter_ruby::LANGUAGE.into(),
         "php" => tree_sitter_php::LANGUAGE_PHP.into(),
+        "kotlin" => tree_sitter_kotlin_ng::LANGUAGE.into(),
+        "swift" => tree_sitter_swift::LANGUAGE.into(),
+        "scala" => tree_sitter_scala::LANGUAGE.into(),
+        "lua" => tree_sitter_lua::LANGUAGE.into(),
+        "bash" => tree_sitter_bash::LANGUAGE.into(),
+        "dart" => tree_sitter_dart::LANGUAGE.into(),
+        "zig" => tree_sitter_zig::LANGUAGE.into(),
+        "sql" => tree_sitter_sequel::LANGUAGE.into(),
+        "json" => tree_sitter_json::LANGUAGE.into(),
+        "yaml" => tree_sitter_yaml::LANGUAGE.into(),
+        "toml" => tree_sitter_toml_ng::LANGUAGE.into(),
         _ => return Err(Error::new("UNSUPPORTED_LANGUAGE", lang, 7)),
     })
 }
@@ -195,6 +219,8 @@ fn parse_impl(
     let file_id = id(&[repo, lang, path, "file"]);
     if lang == "gdscript" {
         godot::script(tree.root_node(), source, &mut file, &file_id, "", 0)?;
+    } else if config::supports(lang) {
+        config::extract(tree.root_node(), source, repo, &mut file, &file_id)?;
     } else if extended::supports(lang) {
         extended::extract(tree.root_node(), source, repo, &mut file, &file_id)?;
     } else {

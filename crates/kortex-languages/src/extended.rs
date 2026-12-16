@@ -4,6 +4,14 @@ use kortex_core::{ParsedFile, Reference, Symbol};
 use std::{collections::BTreeSet, path::Path};
 pub(super) fn supports(lang: &str) -> bool {
     matches!(lang, "java" | "csharp" | "c" | "cpp" | "ruby" | "php")
+        || matches!(
+            lang,
+            "kotlin" | "swift" | "scala" | "lua" | "bash" | "dart" | "zig" | "sql"
+        )
+}
+/// Languages whose imports name files rather than namespaces.
+fn path_imports(lang: &str) -> bool {
+    matches!(lang, "c" | "cpp" | "ruby" | "lua" | "bash" | "dart" | "zig")
 }
 fn namespace(file: &ParsedFile) -> &str {
     file.symbols
@@ -24,17 +32,40 @@ pub(super) fn imported_files<'a>(
     file: &ParsedFile,
     module: &str,
 ) -> Vec<&'a ParsedFile> {
-    if matches!(file.language.as_str(), "c" | "cpp" | "ruby") {
+    if path_imports(&file.language) {
         let parent = Path::new(&file.path).parent().unwrap_or(Path::new(""));
-        let path = normalized(&parent.join(module));
-        let mut found: Vec<_> = path
-            .iter()
-            .flat_map(|p| {
-                let mut found: Vec<_> = snapshot.file(p).into_iter().collect();
-                if file.language == "ruby" {
-                    found.extend(snapshot.file(&format!("{p}.rb")));
+        let mut paths: Vec<String> = vec![];
+        let mut add = |base: &Path, suffixes: &[&str]| {
+            if let Some(p) = normalized(base) {
+                paths.push(p.clone());
+                paths.extend(suffixes.iter().map(|s| format!("{p}{s}")));
+            }
+        };
+        match file.language.as_str() {
+            "lua" => {
+                let rel = module.replace('.', "/");
+                add(&parent.join(&rel), &[".lua", "/init.lua"]);
+                add(Path::new(&rel), &[".lua", "/init.lua"]);
+            }
+            "dart" => {
+                if let Some(rest) = module.strip_prefix("package:") {
+                    // package:<name>/<path> maps to lib/<path> within the indexed repository.
+                    let tail = rest.split_once('/').map_or("", |(_, t)| t);
+                    add(&Path::new("lib").join(tail), &[]);
+                } else if !module.starts_with("dart:") {
+                    add(&parent.join(module), &[]);
                 }
-                found
+            }
+            "ruby" => add(&parent.join(module), &[".rb"]),
+            "zig" => add(&parent.join(module), &[]),
+            _ => add(&parent.join(module), &[]),
+        }
+        let mut found: Vec<_> = paths
+            .iter()
+            .flat_map(|p| snapshot.file(p))
+            .filter(|f| {
+                f.language == file.language
+                    || matches!(file.language.as_str(), "c" | "cpp")
             })
             .collect();
         snapshot.ordered(&mut found);
@@ -90,7 +121,7 @@ pub(super) fn candidates<'a>(
         .map(|(_, i)| i)
         .collect();
     let mut visible_files = BTreeSet::from([file.path.as_str()]);
-    if matches!(file.language.as_str(), "c" | "cpp" | "ruby") {
+    if path_imports(&file.language) {
         let mut pending = vec![file];
         while let Some(f) = pending.pop() {
             for import in &f.imports {
@@ -132,6 +163,24 @@ pub(super) fn candidates<'a>(
             }
         } else {
             class_receiver = true;
+            if matches!(file.language.as_str(), "zig" | "dart") {
+                // `alias.name` addresses a top-level declaration of the aliased file.
+                for import in imports.iter().filter(|i| i.local == *q) {
+                    for target in super::module_files(snapshot, file, &import.module, None) {
+                        let found: Vec<_> = snapshot
+                            .local(target, &r.name)
+                            .filter(|s| {
+                                accepts(&r.kind, s)
+                                    && s.visibility != "private"
+                                    && s.qualified_name == s.name
+                            })
+                            .collect();
+                        if !found.is_empty() {
+                            return found;
+                        }
+                    }
+                }
+            }
             names.insert(join(q, &r.name));
             names.insert(join(namespace(file), &join(q, &r.name)));
             for scope in &scopes {
@@ -189,10 +238,7 @@ pub(super) fn candidates<'a>(
                 .iter()
                 .flat_map(move |language| snapshot.qualified(language, name))
         })
-        .filter(|s| {
-            !matches!(file.language.as_str(), "c" | "cpp" | "ruby")
-                || visible_files.contains(s.file_path.as_str())
-        })
+        .filter(|s| !path_imports(&file.language) || visible_files.contains(s.file_path.as_str()))
         .filter(|s| accepts(&r.kind, s))
         .filter(|s| s.file_path == file.path || s.visibility != "private")
         .filter(|s| {
