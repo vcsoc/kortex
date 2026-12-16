@@ -132,6 +132,23 @@ impl ConfinedReader {
     }
 }
 
+/// Raw read bound. Binary documents are larger than source; extraction output is bounded separately.
+pub(crate) fn read_limit(path: &str, config: &kortex_config::Config) -> u64 {
+    let limit = config.repository.max_file_size_bytes;
+    if kortex_docs::is_extractable(path) {
+        limit.max(kortex_docs::Limits::default().max_input_bytes)
+    } else {
+        limit
+    }
+}
+/// Source text, or normalized text extracted in-process from a document format.
+/// Never runs converters; formats outside `kortex-docs` must be UTF-8 without NUL.
+pub(crate) fn decode(path: &str, bytes: Vec<u8>) -> Result<String> {
+    if kortex_docs::is_extractable(path) {
+        return kortex_docs::extract(path, &bytes, &kortex_docs::Limits::default());
+    }
+    text(bytes)
+}
 pub(crate) fn text(bytes: Vec<u8>) -> Result<String> {
     if bytes.contains(&0) {
         return Err(Error::new("BINARY_FILE", "binary file", 7));

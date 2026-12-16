@@ -16,6 +16,8 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("/repos/{id}/graph", "graph"),
     ("/repos/{id}/routes", "routes"),
     ("/repos/{id}/check", "check"),
+    ("/repos/{id}/docs", "docs"),
+    ("/repos/{id}/drift", "drift"),
 ];
 
 pub fn input_schema(operation: &str) -> Value {

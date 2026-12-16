@@ -1,6 +1,7 @@
 //! Shared application services used by CLI and MCP. No transport-specific semantics.
 mod changes;
 mod contracts;
+mod docs;
 mod execution;
 mod intelligence;
 #[cfg(test)]
@@ -768,6 +769,16 @@ impl Service {
                 result
             }
             "check" => rules::evaluate(self, args, &control)?,
+            "docs" | "drift" => {
+                let (data, cursor, more) = if operation == "docs" {
+                    docs::documentation(self, args, &control)?
+                } else {
+                    docs::drift(self, args, &control)?
+                };
+                next_cursor = cursor;
+                truncated = more;
+                data
+            }
             _ => return Err(Error::new("UNKNOWN_OPERATION", operation, 2)),
         };
         execution::finish(

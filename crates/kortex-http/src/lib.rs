@@ -604,7 +604,7 @@ async fn dispatch_inner(state: &App, request: &mut Request, id: &str) -> Result<
             2,
         ));
     }
-    if matches!(operation, "query" | "routes" | "files")
+    if matches!(operation, "query" | "routes" | "files" | "docs" | "drift")
         && args.get("cursor").is_some_and(|v| {
             !v.is_null()
                 && v.as_str()

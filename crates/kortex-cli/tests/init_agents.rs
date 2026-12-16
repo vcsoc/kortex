@@ -161,7 +161,7 @@ fn init_succeeds_on_repository_exceeding_resource_limits_with_partial_fresh_inde
         status["data"]["diagnostics"][0]
             .as_str()
             .unwrap()
-            .contains("1 of 2 files were excluded")
+            .contains("1 of 3 files were excluded")
     );
     assert!(
         status["data"]["parser_diagnostics"]

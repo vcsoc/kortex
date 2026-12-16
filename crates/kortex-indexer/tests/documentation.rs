@@ -116,3 +116,175 @@ fn extracted_binary_documents_use_page_breaks_and_headings() {
     assert_eq!(pages, [1, 2]);
     assert_eq!(f.symbols[0].attributes["pages"], 2);
 }
+
+// ---- Cross-links between documentation, configuration and code. ----
+use kortex_core::Snapshot;
+
+fn graph(files: &[(&str, &str, &str)]) -> Snapshot {
+    let mut s = Snapshot {
+        repo_id: "fixture".into(),
+        files: files
+            .iter()
+            .map(|(p, l, src)| parse("fixture", p, l, src).unwrap())
+            .collect(),
+        ..Default::default()
+    };
+    s.edges = kortex_languages::resolve(&s, None);
+    s
+}
+fn edge(s: &Snapshot, kind: &str, from: &str, to: &str) -> Option<String> {
+    let name = |id: &str| {
+        s.files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .find(|x| x.symbol_id == id)
+            .map(|x| format!("{}#{}", x.file_path, x.qualified_name))
+    };
+    s.edges
+        .iter()
+        .find(|e| {
+            e.kind == kind
+                && name(&e.source_id)
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with(from))
+                && e.target_id
+                    .as_deref()
+                    .and_then(name)
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with(to))
+        })
+        .map(|e| e.resolution.clone())
+}
+
+#[test]
+fn documents_link_to_code_requirements_paths_and_config() {
+    let s = graph(&[
+        (
+            "src/store.rs",
+            "rust",
+            "/// Satisfies REQ-12 for bounded parsing.\npub struct Store;\nimpl Store { pub fn open() {} }\npub fn index_at_root() {}\n",
+        ),
+        ("src/dup1.py", "python", "def shared():\n    pass\n"),
+        ("src/dup2.py", "python", "def shared():\n    pass\n"),
+        ("tests/t.rs", "rust", "fn test_req_12_bounds() {}\n"),
+        (
+            "docs/GUIDE.md",
+            "markdown",
+            "# Guide\n\n## Setup\n\nInstall.\n",
+        ),
+        (
+            "docs/SPEC.md",
+            "markdown",
+            "# Spec\n\n- **REQ-12**: The indexer MUST bound parsing via `Store::open` in `src/store.rs:3`.\n- **REQ-99**: Nothing implements this, MUST exist.\n\nSee [setup](GUIDE.md#setup), [gone](GONE.md), `shared`, `Missing::symbol`, `index_at_root`.\n\nDetails: see REQ-12.\n",
+        ),
+        (
+            "Cargo.toml",
+            "toml",
+            "[package]\nname = \"x\"\n[[bin]]\npath = \"src/store.rs\"\n",
+        ),
+    ]);
+    // Qualified code span is exact; plain unique name is inferred; duplicates are ambiguous.
+    assert_eq!(
+        edge(
+            &s,
+            "SPECIFIES",
+            "docs/SPEC.md#Spec::REQ-12",
+            "src/store.rs#Store::open"
+        )
+        .as_deref(),
+        Some("exact")
+    );
+    assert_eq!(
+        edge(
+            &s,
+            "DOCUMENTS",
+            "docs/SPEC.md#Spec",
+            "src/store.rs#index_at_root"
+        )
+        .as_deref(),
+        Some("inferred")
+    );
+    let shared = s
+        .edges
+        .iter()
+        .find(|e| e.kind == "DOCUMENTS" && e.evidence.contains(" shared "))
+        .unwrap();
+    assert_eq!(
+        (
+            shared.resolution.as_str(),
+            shared.candidates.len(),
+            shared.target_id.is_none()
+        ),
+        ("ambiguous", 2, true)
+    );
+    // Missing symbols stay visible as unresolved evidence instead of being dropped or guessed.
+    assert!(s.edges.iter().any(|e| e.kind == "DOCUMENTS"
+        && e.resolution == "unresolved"
+        && e.evidence.contains("Missing symbol")));
+    // A path with a line number resolves to the innermost symbol at that line.
+    assert_eq!(
+        edge(
+            &s,
+            "SPECIFIES",
+            "docs/SPEC.md#Spec::REQ-12",
+            "src/store.rs#Store"
+        )
+        .as_deref(),
+        Some("exact")
+    );
+    // Links resolve files and section anchors; broken links are unresolved.
+    assert_eq!(
+        edge(&s, "LINKS_TO", "docs/SPEC.md", "docs/GUIDE.md#Guide::Setup").as_deref(),
+        Some("exact")
+    );
+    assert!(s.edges.iter().any(|e| e.kind == "LINKS_TO"
+        && e.resolution == "unresolved"
+        && e.evidence.contains("GONE.md")));
+    // Requirement identifiers connect prose, source comments and tests.
+    assert_eq!(
+        edge(
+            &s,
+            "REFERENCES",
+            "docs/SPEC.md#Spec",
+            "docs/SPEC.md#Spec::REQ-12"
+        )
+        .as_deref(),
+        Some("exact")
+    );
+    assert_eq!(
+        edge(
+            &s,
+            "SATISFIES",
+            "src/store.rs#Store",
+            "docs/SPEC.md#Spec::REQ-12"
+        )
+        .as_deref(),
+        Some("inferred")
+    );
+    assert_eq!(
+        edge(
+            &s,
+            "VERIFIES",
+            "tests/t.rs#test_req_12_bounds",
+            "docs/SPEC.md#Spec::REQ-12"
+        )
+        .as_deref(),
+        Some("inferred")
+    );
+    assert!(edge(&s, "VERIFIES", "tests/t.rs", "docs/SPEC.md#Spec::REQ-99").is_none());
+    // Configuration paths connect manifests to the files they name.
+    assert_eq!(
+        edge(&s, "CONFIGURES", "Cargo.toml#bin::path", "src/store.rs").as_deref(),
+        Some("exact")
+    );
+    // Coarse file-to-file links are derived for graph views.
+    assert!(
+        edge(
+            &s,
+            "DOCUMENTS",
+            "docs/SPEC.md#docs/SPEC.md",
+            "src/store.rs#src/store.rs"
+        )
+        .is_some()
+    );
+}

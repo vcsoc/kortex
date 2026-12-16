@@ -164,6 +164,16 @@ pub fn input_schema(operation: &str) -> Value {
             );
             add(bounds);
         }
+        "docs" => {
+            add(
+                json!({"symbol":string(),"path_prefix":{"type":"string","maxLength":4096},"limit":{"type":"integer","minimum":1,"maximum":500},"cursor":nullable(string())}),
+            );
+        }
+        "drift" => {
+            add(
+                json!({"path_prefix":{"type":"string","maxLength":4096},"kinds":{"type":"array","maxItems":16,"items":{"type":"string","enum":["broken_link","stale_reference","unmatched_code_span","ambiguous_reference","requirement_target_missing","unimplemented_requirement","unverified_requirement","undocumented_symbol","config_path_missing"]}},"limit":{"type":"integer","minimum":1,"maximum":500},"cursor":nullable(string())}),
+            );
+        }
         "check" => {
             let selector = json!({"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1,"maxLength":1024},"kinds":{"type":"array","maxItems":32,"items":string()}}});
             let rule = json!({"type":"object","additionalProperties":false,"required":["id","kind","from","to"],"properties":{"id":{"type":"string","minLength":1,"maxLength":128},"kind":{"const":"forbid_dependency","type":"string"},"from":selector,"to":selector,"edge_kinds":{"type":"array","minItems":1,"maxItems":10,"items":{"type":"string","enum":["CALLS","IMPORTS","REFERENCES","DEPENDS_ON","INHERITS","IMPLEMENTS","USES_TYPE","READS","WRITES","TESTS"]}},"max_depth":{"type":"integer","minimum":1,"maximum":10}}});
@@ -339,6 +349,16 @@ pub fn response_schema(operation: &str) -> Value {
         "routes" => object(
             json!({"items":array(reference("route")),"diagnostics":array(object(json!({"path":string(),"message":string(),"location":reference("location")}),&["path","message"])),"partial":{"type":"boolean"},"truncated":{"type":"boolean"}}),
             &["items", "diagnostics", "partial", "truncated"],
+        ),
+        "docs" | "drift" => object(
+            json!({"schema_version":string(),"operation":string(),"mode":string(),"summary":{"type":"object"},"totals":{"type":"object"},"symbol":{"type":"object"},"has_doc_comment":{"type":"boolean"},"documented_by_documents":{"type":"boolean"},"limitations":array(string()),"items":array(json!({"type":"object"})),"partial":{"type":"boolean"},"truncated":{"type":"boolean"}}),
+            &[
+                "schema_version",
+                "operation",
+                "items",
+                "partial",
+                "truncated",
+            ],
         ),
         "check" => object(
             json!({"rules_version":{"const":"1.0"},"passed":{"type":"boolean"},"complete":{"type":"boolean"},"exit_code":{"enum":[0,7,10]},"violations":array(object(json!({"rule_id":string(),"source_id":string(),"target_id":string(),"edge_path":array(string()),"edges":edges,"confidence":{"type":"number"}}),&["rule_id","source_id","target_id","edge_path","edges","confidence"])),"uncertain":array(object(json!({"rule_id":string(),"edge_id":string(),"resolution":string(),"candidates":array(string()),"evidence":string()}),&["rule_id","edge_id","resolution","candidates","evidence"])),"rules_evaluated":{"type":"integer"},"evaluated":array(object(json!({"rule_id":string(),"sources_examined":{"type":"integer"},"edges_examined":{"type":"integer"},"complete":{"type":"boolean"}}),&["rule_id","sources_examined","edges_examined","complete"])),"partial":{"type":"boolean"},"truncated":{"type":"boolean"}}),

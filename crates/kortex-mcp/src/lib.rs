@@ -14,7 +14,7 @@ use tokio::{
     sync::{Semaphore, watch},
 };
 
-const OPERATIONS: [&str; 10] = [
+const OPERATIONS: [&str; 12] = [
     "list_repos",
     "query",
     "context",
@@ -25,6 +25,8 @@ const OPERATIONS: [&str; 10] = [
     "status",
     "routes",
     "check",
+    "docs",
+    "drift",
 ];
 #[derive(Clone)]
 pub struct Server {
@@ -96,6 +98,12 @@ fn tool(operation: &str) -> Tool {
         "graph" => "Export bounded bidirectional graph neighborhood with evidence.",
         "routes" => {
             "Discover framework-evidenced routes, handlers, consumers, tests and bounded processes."
+        }
+        "docs" => {
+            "Show which documents and requirements describe a symbol, or inventory indexed documents (sections, requirements, resolved/unresolved references)."
+        }
+        "drift" => {
+            "Report documentation/code differences: broken links, stale references, unimplemented or unverified requirements, undocumented public symbols. Heuristic findings are labelled."
         }
         "check" => {
             "Evaluate bounded inline architecture rules against indexed dependencies; violations include evidence and exit_code 10."
@@ -440,7 +448,11 @@ fn execute_bounded(
         // Re-execute with a smaller limit so the application, not the adapter, produces
         // the correctly pinned continuation. Never slice graphs, paths, or rule evidence.
         let count = value["data"]["items"].as_array().map_or(0, Vec::len);
-        if matches!(operation, "query" | "routes" | "list_repos") && count > 1 {
+        if matches!(
+            operation,
+            "query" | "routes" | "list_repos" | "docs" | "drift"
+        ) && count > 1
+        {
             args["limit"] = json!(count / 2);
             reduced = true;
         } else {

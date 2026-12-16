@@ -112,7 +112,9 @@ fn machine_generated(path: &str) -> bool {
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or_default();
-    name.ends_with("-lock.json")
+    // Kortex's own index ownership marker may live inside a repository when storage is relocated.
+    name == "index-owner.json"
+        || name.ends_with("-lock.json")
         || name.ends_with(".min.json")
         || matches!(
             name,
@@ -290,10 +292,10 @@ fn discover_impl(
         control,
         false,
         stats.as_deref_mut(),
-        |canonical, _path| {
+        |canonical, path| {
             reader
-                .read_resolved(canonical, config.repository.max_file_size_bytes, control)
-                .and_then(reader::text)
+                .read_resolved(canonical, reader::read_limit(path, config), control)
+                .and_then(|bytes| reader::decode(path, bytes))
         },
     )?;
     // Also bind an empty/unsupported-only inventory to the acquired root.

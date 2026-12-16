@@ -2725,6 +2725,7 @@ dependencies = [
  "junction",
  "kortex-config",
  "kortex-core",
+ "kortex-docs",
  "notify",
  "regex-automata",
  "rustix",
@@ -2734,6 +2735,7 @@ dependencies = [
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]

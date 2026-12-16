@@ -69,7 +69,7 @@ async fn stdio_alias_initializes_and_strict_errors_are_structured() {
     let root = fixture(262144);
     let client = client(root.path(), &["serve", "--mcp", "stdio", "--json"]).await;
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 10);
+    assert_eq!(tools.len(), 12);
     for tool in tools {
         let value = serde_json::to_value(tool).unwrap();
         assert_eq!(value["annotations"]["readOnlyHint"], true);
@@ -323,7 +323,7 @@ async fn alias_stdout_is_only_protocol_and_eof_shutdown_is_clean() {
         .unwrap();
     let response: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(response["id"], 2);
-    assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 10);
+    assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 12);
     drop(stdin);
     let status = tokio::time::timeout(Duration::from_secs(5), child.wait())
         .await

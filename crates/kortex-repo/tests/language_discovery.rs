@@ -29,7 +29,7 @@ fn extended_provider_ids_and_all_extensions_match_real_discovery() {
     }
     for name in [
         "README",
-        "source.txt",
+        "source.xyz",
         "source.class",
         "source.dll",
         "source.exe",

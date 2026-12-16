@@ -165,7 +165,7 @@ pub(crate) fn finish(
         ));
     }
     while serde_json::to_vec(&response)?.len() > budget {
-        if !matches!(operation, "query" | "routes" | "files")
+        if !matches!(operation, "query" | "routes" | "files" | "docs" | "drift")
             || response["data"]["items"]
                 .as_array()
                 .is_none_or(|items| items.len() <= 1)

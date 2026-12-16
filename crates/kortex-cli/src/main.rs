@@ -178,6 +178,29 @@ enum Command {
         #[arg(long)]
         include_processes: bool,
     },
+    /// Show documents and requirements describing a symbol, or inventory indexed documents.
+    Docs {
+        /// Symbol to document; omit for a document inventory.
+        symbol: Option<String>,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        cursor: Option<String>,
+        #[arg(long)]
+        path_prefix: Option<String>,
+    },
+    /// Report documentation/code drift: broken links, stale references, unmet requirements.
+    Drift {
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        cursor: Option<String>,
+        #[arg(long)]
+        path_prefix: Option<String>,
+        /// Restrict to finding kinds (repeatable).
+        #[arg(long = "kind")]
+        kinds: Vec<String>,
+    },
     /// Evaluate inline validated architecture rules; proven violations exit 10.
     Check {
         /// A JSON object containing rules_version, rules and optional max_violations.
@@ -724,6 +747,57 @@ fn run(cli: Cli) -> Result<()> {
                         }
                     }
                     ("routes", args, None, None)
+                }
+                Command::Docs {
+                    symbol,
+                    limit,
+                    cursor,
+                    path_prefix,
+                } => {
+                    let mut args = json!({"limit":limit});
+                    for (key, value) in [
+                        ("symbol", symbol),
+                        ("cursor", cursor),
+                        ("path_prefix", path_prefix),
+                    ] {
+                        if let Some(value) = value {
+                            if key == "cursor" && (!value.starts_with("kx1.") || value.len() > 512)
+                            {
+                                return Err(Error::new(
+                                    "INVALID_CURSOR",
+                                    "expected shared generation-pinned cursor",
+                                    2,
+                                ));
+                            }
+                            args[key] = json!(value);
+                        }
+                    }
+                    ("docs", args, None, None)
+                }
+                Command::Drift {
+                    limit,
+                    cursor,
+                    path_prefix,
+                    kinds,
+                } => {
+                    let mut args = json!({"limit":limit});
+                    if !kinds.is_empty() {
+                        args["kinds"] = json!(kinds);
+                    }
+                    for (key, value) in [("cursor", cursor), ("path_prefix", path_prefix)] {
+                        if let Some(value) = value {
+                            if key == "cursor" && (!value.starts_with("kx1.") || value.len() > 512)
+                            {
+                                return Err(Error::new(
+                                    "INVALID_CURSOR",
+                                    "expected shared generation-pinned cursor",
+                                    2,
+                                ));
+                            }
+                            args[key] = json!(value);
+                        }
+                    }
+                    ("drift", args, None, None)
                 }
                 Command::Check { rules_json } => {
                     if rules_json.len() > 65536 {

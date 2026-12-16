@@ -269,15 +269,15 @@ fn authorized(
             canonicalize_entries: false,
             inspect_git: false,
         },
-        |canonical, _| {
+        |canonical, path| {
             lock(&state)?
                 .reader
                 .read_resolved(
                     canonical,
-                    config.repository.max_file_size_bytes,
+                    crate::reader::read_limit(path, config),
                     Some(control),
                 )
-                .and_then(crate::reader::text)
+                .and_then(|bytes| crate::reader::decode(path, bytes))
         },
         || {
             let mut state = lock(&state)?;

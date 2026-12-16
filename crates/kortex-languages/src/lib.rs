@@ -10,6 +10,7 @@ mod context;
 pub use bounds::ResolutionLimits;
 mod extended;
 mod godot;
+mod links;
 mod lookup;
 use lookup::Lookup;
 mod receivers;
@@ -32,6 +33,7 @@ fn resolve_impl(
     go_module: Option<&str>,
     budget: &mut bounds::Budget<'_>,
 ) -> kortex_core::Result<Vec<Edge>> {
+    let link_index = links::Index::new(snapshot);
     let lookup = Lookup::new(snapshot);
     let snapshot = &lookup;
     let mut edges = Vec::new();
@@ -49,6 +51,10 @@ fn resolve_impl(
                     "lexical declaration",
                 )?);
             }
+        }
+        if links::is_linking(&file.language) {
+            links::resolve(snapshot, &link_index, file, budget, &mut edges)?;
+            continue;
         }
         if matches!(file.language.as_str(), "gdscript" | "godot") {
             godot::resolve(snapshot, file, budget, &mut edges)?;
@@ -395,6 +401,7 @@ fn resolve_impl(
         }
     }
     relationships::complete(snapshot, &mut edges, budget)?;
+    links::requirement_links(snapshot, &link_index, snapshot, budget, &mut edges)?;
     // Derive only from original semantic edges; no whole-graph clone is necessary.
     let semantic_count = edges.len();
     for index in 0..semantic_count {
@@ -428,6 +435,49 @@ fn resolve_impl(
             edges.push(derived);
         }
     }
+    // File-level documentation links summarise section/requirement references for coarse views.
+    let mut file_links = BTreeSet::new();
+    for e in &edges[..semantic_count] {
+        if matches!(
+            e.kind.as_str(),
+            "DOCUMENTS" | "SPECIFIES" | "LINKS_TO" | "CONFIGURES"
+        ) && matches!(e.resolution.as_str(), "exact" | "inferred")
+            && let (Some(from), Some(to)) = (
+                snapshot.symbol(&e.source_id),
+                e.target_id.as_deref().and_then(|id| snapshot.symbol(id)),
+            )
+            && from.file_path != to.file_path
+        {
+            file_links.insert((
+                from.file_path.clone(),
+                to.file_path.clone(),
+                if e.kind == "SPECIFIES" {
+                    "DOCUMENTS"
+                } else {
+                    &e.kind
+                }
+                .to_owned(),
+            ));
+        }
+    }
+    for (from, to, kind) in file_links {
+        if let (Some(from), Some(to)) = (
+            snapshot.file(&from).and_then(file_symbol_of),
+            snapshot.file(&to).and_then(file_symbol_of),
+        ) {
+            budget.memberships(0)?;
+            edges.push(budget.edge(
+                snapshot,
+                &from.symbol_id,
+                Some(&to.symbol_id),
+                &kind,
+                kortex_core::Span::default(),
+                "inferred",
+                &[],
+                "derived from section-level documentation links",
+            )?);
+        }
+    }
     for file in &snapshot.files {
         if let Some(owner) = file.symbols.iter().find(|s| s.kind == "file") {
             for s in file
@@ -451,6 +501,9 @@ fn resolve_impl(
     edges.sort_by(|a, b| a.id.cmp(&b.id));
     edges.dedup_by(|a, b| a.id == b.id);
     Ok(edges)
+}
+fn file_symbol_of(f: &ParsedFile) -> Option<&Symbol> {
+    f.symbols.iter().find(|s| s.kind == "file")
 }
 fn accepts(kind: &str, s: &Symbol) -> bool {
     match kind {

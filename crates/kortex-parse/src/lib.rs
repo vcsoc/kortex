@@ -268,6 +268,25 @@ fn parse_impl(
     file.checkpoint()?;
     Ok(file.finish())
 }
+/// Tree-sitter reports invisible zero-width tokens the grammar inserted (for example Kotlin's
+/// automatic statement separators) as MISSING. They carry no source text, so facts stay complete.
+fn syntax_error(root: Node<'_>, lang: &str) -> bool {
+    if !root.has_error() {
+        return false;
+    }
+    if lang != "kotlin" {
+        return true;
+    }
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.is_error() || (n.is_missing() && !n.kind().starts_with('_')) {
+            return true;
+        }
+        let mut c = n.walk();
+        stack.extend(n.children(&mut c).filter(|c| c.has_error()));
+    }
+    false
+}
 fn file_node<'a>(
     root: impl Into<Option<Node<'a>>>,
     repo: &str,
@@ -294,7 +313,7 @@ fn file_node<'a>(
         limits,
         control,
     )?;
-    if root.is_some_and(|n| n.has_error()) {
+    if root.is_some_and(|n| syntax_error(n, lang)) {
         file.diagnostic(format!("{path}: syntax errors; facts may be partial"))?;
     }
     let file_id = id(&[repo, lang, path, "file"]);

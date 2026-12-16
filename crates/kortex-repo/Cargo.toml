@@ -10,6 +10,7 @@ license-file.workspace = true
 notify = { version = "8.2", default-features = false, features = ["macos_kqueue"] }
 kortex-core.workspace = true
 kortex-config.workspace = true
+kortex-docs.workspace = true
 ignore.workspace = true
 # Existing locked MIT/Apache regex engine; preserve ignore's byte-selector semantics.
 regex-automata = { version = "=0.4.18", default-features = false, features = ["std", "meta", "syntax"] }
@@ -44,6 +45,8 @@ windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+# Test-only DOCX fixture writer (MIT); same pinned release as kortex-docs.
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 
 # Safe, real NTFS junction fixtures, without symlink/admin privilege requirements.
 # MIT; test-only, no production capability or remote service.

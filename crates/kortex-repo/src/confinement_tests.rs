@@ -8,7 +8,7 @@ fn discovery_reports_limits_filters_and_unreadable_source_types() {
     fs::write(root.join("b.rs"), "fn b(){}\n").unwrap();
     fs::write(root.join("binary.py"), [0]).unwrap();
     fs::write(root.join("encoding.py"), [0xff]).unwrap();
-    fs::write(root.join("unknown.txt"), "unindexed").unwrap();
+    fs::write(root.join("unknown.xyz"), "unindexed").unwrap();
     let inventory = discover(&root, &Config::default()).unwrap();
     assert_eq!(
         inventory
@@ -102,7 +102,7 @@ fn skipped_alias_does_not_hide_a_supported_source_file() {
     let d = tempfile::tempdir().unwrap();
     let root = d.path().canonicalize().unwrap();
     fs::write(root.join("source.py"), "x=1\n").unwrap();
-    std::os::unix::fs::symlink("source.py", root.join("a.txt")).unwrap();
+    std::os::unix::fs::symlink("source.py", root.join("a.xyz")).unwrap();
     std::os::unix::fs::symlink("source.py", root.join("b.rs")).unwrap();
     let mut config = Config::default();
     config.repository.follow_symlinks = true;
@@ -114,7 +114,7 @@ fn skipped_alias_does_not_hide_a_supported_source_file() {
         inventory
             .diagnostics
             .iter()
-            .any(|d| d.contains("a.txt: unsupported language"))
+            .any(|d| d.contains("a.xyz: unsupported language"))
     );
 }
 

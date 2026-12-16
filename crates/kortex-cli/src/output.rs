@@ -111,6 +111,65 @@ pub(crate) fn summary(value: &Value) -> Option<String> {
                 ));
             }
         }
+        "docs" => {
+            if data["mode"] == "symbol" {
+                lines.push(format!(
+                    "{}  ({}) | doc comment: {} | documented by documents: {}",
+                    text(&data["symbol"]["qualified_name"]),
+                    location(&data["symbol"]),
+                    data["has_doc_comment"],
+                    data["documented_by_documents"]
+                ));
+                for item in data["items"].as_array().into_iter().flatten() {
+                    lines.push(format!(
+                        "{} [{}] {}",
+                        text(&item["relationship"]),
+                        text(&item["resolution"]),
+                        text(&item["evidence"])
+                    ));
+                }
+            } else {
+                lines.push(format!(
+                    "{} documents | {} sections | {} requirements",
+                    data["totals"]["documents"],
+                    data["totals"]["sections"],
+                    data["totals"]["requirements"]
+                ));
+                for doc in data["items"].as_array().into_iter().flatten() {
+                    lines.push(format!(
+                        "{}  {} sections, {} requirements, {} resolved / {} unresolved references",
+                        text(&doc["path"]),
+                        doc["sections"],
+                        doc["requirements"],
+                        doc["resolved"],
+                        doc["unresolved"]
+                    ));
+                }
+            }
+        }
+        "drift" => {
+            let s = &data["summary"];
+            lines.push(format!(
+                "{} findings | {} documents | {} requirements | public symbols: {} ({} documented by documents, {} with doc comments)",
+                s["findings_total"], s["documents"], s["requirements"], s["public_symbols"],
+                s["documented_by_documents"], s["with_doc_comment"]
+            ));
+            for f in data["items"].as_array().into_iter().flatten() {
+                lines.push(format!(
+                    "{} {}{}: {} ({}:{})",
+                    text(&f["severity"]),
+                    text(&f["kind"]),
+                    if f["heuristic"] == true {
+                        " (heuristic)"
+                    } else {
+                        ""
+                    },
+                    text(&f["message"]),
+                    text(&f["subject"]["path"]),
+                    f["subject"]["line"]
+                ));
+            }
+        }
         "check" => {
             lines.push(format!(
                 "Architecture: {} | {} violations | {} uncertain edges | Complete: {}",
