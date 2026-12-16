@@ -64,8 +64,7 @@ pub(super) fn imported_files<'a>(
             .iter()
             .flat_map(|p| snapshot.file(p))
             .filter(|f| {
-                f.language == file.language
-                    || matches!(file.language.as_str(), "c" | "cpp")
+                f.language == file.language || matches!(file.language.as_str(), "c" | "cpp")
             })
             .collect();
         snapshot.ordered(&mut found);

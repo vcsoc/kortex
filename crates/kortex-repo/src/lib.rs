@@ -120,6 +120,19 @@ fn machine_generated(path: &str) -> bool {
         )
         || name.ends_with(".lock")
 }
+/// Plain-text files that are build inputs or data rather than prose documentation.
+fn data_text(path: &str) -> bool {
+    let name = Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    name == "cmakelists.txt"
+        || name == "robots.txt"
+        || name.starts_with("requirements")
+        || name.starts_with("constraints")
+        || name.ends_with("-requirements.txt")
+}
 pub fn language(path: &str) -> Option<&'static str> {
     match Path::new(path).extension()?.to_str()? {
         "rs" => Some("rust"),
@@ -147,6 +160,13 @@ pub fn language(path: &str) -> Option<&'static str> {
         "json" if !machine_generated(path) => Some("json"),
         "yaml" | "yml" => Some("yaml"),
         "toml" if !machine_generated(path) => Some("toml"),
+        "md" | "markdown" | "mdx" | "mkd" => Some("markdown"),
+        "rst" => Some("rst"),
+        "adoc" | "asciidoc" | "asc" => Some("asciidoc"),
+        "txt" | "text" if !data_text(path) => Some("text"),
+        "html" | "htm" | "xhtml" => Some("html"),
+        "pdf" | "doc" | "docx" | "docm" | "dotx" | "odt" | "ott" | "odp" | "ods" | "pptx"
+        | "xlsx" | "rtf" | "epub" => Some("document"),
         _ => None,
     }
 }

@@ -11,6 +11,7 @@ use tree_sitter::{Language, Node, ParseOptions, Parser};
 mod bounds;
 mod broad;
 mod config;
+mod docs;
 #[cfg(test)]
 mod emission_tests;
 mod extended;
@@ -60,6 +61,15 @@ impl LanguageProvider for Provider {
             "json" => &["json"],
             "yaml" => &["yaml", "yml"],
             "toml" => &["toml"],
+            "markdown" => &["md", "markdown", "mdx", "mkd"],
+            "rst" => &["rst"],
+            "asciidoc" => &["adoc", "asciidoc", "asc"],
+            "text" => &["txt", "text"],
+            "html" => &["html", "htm", "xhtml"],
+            "document" => &[
+                "pdf", "doc", "docx", "docm", "dotx", "odt", "ott", "odp", "ods", "pptx", "xlsx",
+                "rtf", "epub",
+            ],
             _ => &[],
         }
     }
@@ -180,6 +190,20 @@ fn parse_impl(
     }
     if lang == "godot" {
         return godot::resource(repo, path, source, limits, output_limits, control);
+    }
+    if docs::supports(lang) {
+        let mut file = file_node(None, repo, path, lang, source, output_limits, control)?;
+        let file_id = file.symbols[0].symbol_id.clone();
+        if limits.is_some_and(|l| source.len() > l.max_ast_nodes.saturating_mul(512)) {
+            return Err(Error::new(
+                "RESOURCE_LIMIT",
+                "documentation text exceeds the parse admission limit",
+                9,
+            ));
+        }
+        docs::extract(source, repo, &mut file, &file_id)?;
+        file.checkpoint()?;
+        return Ok(file.finish());
     }
     let mut parser = Parser::new();
     parser

@@ -68,7 +68,7 @@ fn docx_structure() {
     let out = run("a.DOCX", &docx_fixture());
     assert_eq!(
         out,
-        "# Doc Title\n\n## Sub & Heading\n\nPlain text &xxe; here.\n\n- first item\n- second item\n\nSee [the site](https://example.com/a%20b) .\n\nA | B\nC | D\n"
+        "# Doc Title\n\n## Sub & Heading\n\nPlain text &xxe; here.\n\n- first item\n- second item\n\nSee [the site](https://example.com/a%20b).\n\nA | B\nC | D\n"
     );
     assert!(!out.contains("root:"));
 }
@@ -78,7 +78,7 @@ fn odt_structure() {
     let out = run("a.odt", &odt_fixture());
     assert_eq!(
         out,
-        "# Top\n\n### Deep\n\nHello world [link text](https://example.org/x) !\n\n- one\n- two\n\nx | y\n\nnoteend\n"
+        "# Top\n\n### Deep\n\nHello world [link text](https://example.org/x)!\n\n- one\n- two\n\nx | y\n\nnoteend\n"
     );
 }
 
