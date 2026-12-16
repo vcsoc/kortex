@@ -3,6 +3,7 @@ mod changes;
 mod contracts;
 mod docs;
 mod execution;
+mod explorer;
 mod intelligence;
 #[cfg(test)]
 mod intelligence_tests;
@@ -10,6 +11,8 @@ mod read_service;
 mod rules;
 mod test_map;
 pub use read_service::ReadService;
+
+pub use explorer::{Explorer, PAGE_HTML as EXPLORER_HTML, route as explorer_route};
 #[cfg(test)]
 mod read_query_tests;
 #[cfg(test)]

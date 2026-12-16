@@ -1,4 +1,5 @@
 //! Native Kortex command line. Machine stdout contains JSON/protocol traffic only.
+mod explore;
 mod http;
 mod indexing;
 mod init;
@@ -100,10 +101,19 @@ enum Command {
     Status {
         path: Option<PathBuf>,
     },
-    /// Open the indexed project in the native Kortex desktop explorer.
+    /// Explore the indexed graph in your browser (lazy-loaded; no native toolkit needed).
     View {
         #[arg(default_value = ".", conflicts_with = "repo")]
         path: PathBuf,
+        /// Use the optional native desktop viewer (kortex-viewer) instead of the browser explorer.
+        #[arg(long, conflicts_with = "no_open")]
+        native: bool,
+        /// Start the browser explorer and print its URL without launching a browser.
+        #[arg(long)]
+        no_open: bool,
+        /// Loopback port for the browser explorer (default: any free port).
+        #[arg(long, default_value_t = 0)]
+        port: u16,
     },
     /// Validate a selected registered graph; automatic browser handoff is not yet available.
     Dashboard {
@@ -268,6 +278,17 @@ enum ConfigCommand {
     Validate,
     Path,
 }
+/// The desktop viewer beside this executable, else anywhere on `PATH`.
+fn find_viewer() -> Option<PathBuf> {
+    let name = format!("kortex-viewer{}", std::env::consts::EXE_SUFFIX);
+    let beside = std::env::current_exe().ok()?.with_file_name(&name);
+    if beside.is_file() {
+        return Some(beside);
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join(&name))
+        .find(|p| p.is_file())
+}
 fn main() {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
@@ -356,7 +377,12 @@ fn run(cli: Cli) -> Result<()> {
         Command::Completion { shell } => {
             clap_complete::generate(shell, &mut Cli::command(), "kortex", &mut std::io::stdout())
         }
-        Command::View { path } => {
+        Command::View {
+            path,
+            native,
+            no_open,
+            port,
+        } => {
             let selector = cli
                 .repo
                 .as_deref()
@@ -365,31 +391,47 @@ fn run(cli: Cli) -> Result<()> {
             let (root, _) = resolve_selection(Some(selector), cli.config.as_deref())?;
             let id = kortex_core::id(&["repository", &kortex_core::public_path(&root)]);
             ReadService::open_registered(&id, &root, cli.config.as_deref())?;
-            let viewer = std::env::current_exe()?
-                .with_file_name(format!("kortex-viewer{}", std::env::consts::EXE_SUFFIX));
-            let status = std::process::Command::new(&viewer)
-                .arg(&id)
-                .status()
-                .map_err(|e| {
+            // The browser explorer is the default: it needs only a browser, loads the graph lazily
+            // and behaves the same on Windows, macOS and Linux. The Tauri viewer is opt-in because
+            // it needs a desktop toolkit (WebKitGTK/WebView2) that not every machine has.
+            if native {
+                let viewer = find_viewer().ok_or_else(|| {
                     Error::new(
                         "VIEWER_UNAVAILABLE",
-                        format!(
-                            "Cannot launch {}: {e}. Install kortex-viewer beside kortex.",
-                            viewer.display()
-                        ),
+                        "kortex-viewer is not installed beside kortex or on PATH. Omit --native to use the browser explorer.",
                         2,
                     )
                 })?;
-            if !status.success() {
-                return Err(Error::new(
-                    "VIEWER_FAILED",
-                    format!("Viewer exited with {status}"),
-                    1,
-                ));
+                let status = std::process::Command::new(&viewer)
+                    .arg(&id)
+                    .status()
+                    .map_err(|e| {
+                        Error::new(
+                            "VIEWER_UNAVAILABLE",
+                            format!(
+                                "Cannot launch {}: {e}. Omit --native to use the browser explorer.",
+                                viewer.display()
+                            ),
+                            2,
+                        )
+                    })?;
+                if !status.success() {
+                    return Err(Error::new(
+                        "VIEWER_FAILED",
+                        format!(
+                            "Viewer exited with {status}. Omit --native to use the browser explorer."
+                        ),
+                        1,
+                    ));
+                }
+                if output {
+                    emit(json!({"repo_id":id,"closed":true}), true);
+                }
+                return Ok(());
             }
-            if output {
-                emit(json!({"repo_id":id,"closed":true}), true);
-            }
+            let service =
+                kortex_analysis::Service::open_registered(&id, &root, cli.config.as_deref())?;
+            explore::run(&service, port, !no_open, output)?;
         }
         Command::Dashboard { path, check } => {
             if cli.repo.is_some() {

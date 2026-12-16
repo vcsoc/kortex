@@ -2,6 +2,8 @@
 
 ## 0.1.6 - Languages, documentation knowledge and drift
 
+- `kortex view` now opens a lazy-loading, cross-platform browser explorer served from a loopback-only, token-protected local server (no native toolkit or companion binary; starts from the top-level modules and loads folders, symbols, neighbours and search results on demand). The Tauri viewer is opt-in via `--native`. Fixes `VIEWER_UNAVAILABLE` on installed machines, because the installer never shipped `kortex-viewer`.
+
 - Index Kotlin, Swift, Scala, Lua, Bash, Dart, Zig and SQL (declarations, imports, calls, inheritance, named type uses, table reads/writes and foreign keys) and JSON/YAML/TOML structure without storing values.
 - Index documentation as data: Markdown, reStructuredText, AsciiDoc, plain text, HTML, DOCX/ODT/PPTX/XLSX/EPUB/RTF, PDF and legacy DOC through bounded in-process extraction with zip-bomb, page, size and encryption limits.
 - Add `doc_section`, `doc_requirement` and `config_key` nodes and `DOCUMENTS`, `SPECIFIES`, `MENTIONS`, `LINKS_TO`, `CONFIGURES`, `SATISFIES` and `VERIFIES` edges with explicit evidence tiers.

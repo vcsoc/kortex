@@ -128,7 +128,7 @@ Discover schemas with `tools/list` instead of guessing argument names. Available
 - `kortex_changes` and `kortex_graph` for change evidence and bounded graph exploration.
 - `kortex_docs` before editing a symbol, to see which documents and requirements describe it; `kortex_drift` after changes to find broken links, stale references and unmet requirements. `context`, `impact` and `changes` also report `documentation`/`affected_documents`. Documentation edges are textual evidence: verify against the document and source, and update documents that reference changed behaviour.
 
-Supply an explicit `repo` where supported. Apply the same freshness, source-verification and impact workflow as the CLI. MCP is read-only: it cannot index, edit, rename, execute shell/SQL or start HTTP. Use separately authorized local tools for source edits and indexing. Do not write logs or other non-protocol output to the MCP server's stdout.
+Supply an explicit `repo` where supported. Apply the same freshness, source-verification and impact workflow as the CLI. MCP is read-only: it cannot index, edit, rename, execute shell/SQL or start HTTP. Use separately authorized local tools for source edits and indexing. Do not write logs or other non-protocol output to the MCP server's stdout. To let a person look at the graph, run `kortex view --no-open --json` in the background and give them the printed `url` (it contains a private token and stops when their tab closes).
 
 ## Handling incomplete or failed results
 
