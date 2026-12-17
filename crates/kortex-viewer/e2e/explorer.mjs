@@ -48,6 +48,23 @@ try {
   await page.mouse.move(700, 62); await page.waitForTimeout(100);
   check("no tooltip over the filter pills", await page.evaluate(() => document.getElementById("tip").style.display !== "block"));
   await page.mouse.move(700, 400); await page.waitForTimeout(100);
+  // ---- loading: the layout settles off-screen, then nodes glide into place (no visible scramble) ----
+  const calm = await page.evaluate(async () => {
+    let steps = 0; const orig = step; step = function (a) { steps++; return orig(a); };
+    const frames = []; let last = null, maxJump = 0;
+    const t0 = performance.now(); await resetGraph();
+    while (performance.now() - t0 < 2500) {
+      await new Promise(r => requestAnimationFrame(r));
+      const vis = [...nodes.values()].filter(n => !n.ghost && !n.wait);
+      const e = layoutAnim.on ? animE(performance.now()) : 1, pos = new Map(vis.map(n => [n, [n.fx === undefined ? n.x : n.fx + (n.x - n.fx) * e, n.fy === undefined ? n.y : n.fy + (n.y - n.fy) * e]]));
+      if (last) for (const [n, p] of pos) { const q = last.get(n); if (q) maxJump = Math.max(maxJump, Math.hypot(p[0] - q[0], p[1] - q[1])); }
+      last = pos; frames.push(vis.length);
+    }
+    const after = steps; await new Promise(r => setTimeout(r, 600)); step = orig;
+    return {stepsWhileVisible: steps - 0, idleSteps: steps - after, maxJump: Math.round(maxJump), anim: layoutAnim.on, waiting: [...nodes.values()].filter(n => n.wait).length};
+  });
+  check("graph loads without a visible force-layout scramble", calm.waiting === 0 && !calm.anim && calm.idleSteps === 0, JSON.stringify(calm));
+  check("nodes glide smoothly (no single-frame jumps)", calm.maxJump < 90, "max per-frame move " + calm.maxJump + " world units");
   // ---- legend pop-out ----
   check("legend is no longer in the right panel", await page.evaluate(() => !document.getElementById("panel").contains(document.getElementById("legendBody"))));
   const hb = await page.evaluate(() => { const b = document.getElementById("helpBtn").getBoundingClientRect(), s = document.getElementById("stage").getBoundingClientRect(); return {right: s.right - b.right, bottom: s.bottom - b.bottom, text: document.getElementById("helpBtn").textContent, hidden: document.getElementById("legendPop").classList.contains("hidden")}; });

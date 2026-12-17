@@ -2,6 +2,7 @@
 
 ## 0.1.6 - Languages, documentation knowledge and drift
 
+- Explorer: graphs no longer scramble while loading (the layout settles off-screen, then nodes glide into place); icons are 30% smaller.
 - Explorer: legend moved to a ? pop-out at the bottom right of the graph; relationship filters now highlight the items they apply to (halo) and fade the rest, using real edge counts including edges inside a file (`/api/activity`); new `idx_edges_kind` index makes that lookup fast.
 - Explorer: search docked at the top of the right panel; results always show file names and clicking one flies to its node (adding it if needed) and expands path with copy button, type, size, modified time and connection counts (`info` block on `/api/node`); clearing the search resets the graph; clicking a line moves to the node at its other end; right-click radial menu with actions per item kind; tooltips fixed; Ctrl/Cmd +/−/0 interface zoom.
 - Call resolution: new `external` (provably outside the repo, with its basis) and `dynamic` (untyped value) outcomes beside `unresolved` (nothing found); tsconfig `extends`/`paths` per directory and workspace-package imports; TypeScript/JavaScript typed receivers (constructor-injected services, `this`/`super`, `new` initialisers, inherited methods); JSX intrinsics are no longer references; the index report shows the CALLS split. On a large monorepo unresolved CALLS fell from 80,146 to 376 (0.4%). Parser version 11.

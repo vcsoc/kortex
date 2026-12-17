@@ -197,7 +197,7 @@ async function demoReset() {
   addNodes(first.start.nodes, null, null); clearTimeout(linkTimer); edges = first.links.edges; relax(); side(); note();
 }
 // Settle the force layout immediately (no animation) so every step starts from a stable picture.
-function relax(n = 220) { for (let i = 0; i < n; i++) step(Math.max(0.05, 1 - i / n)); fit(); draw(); }
+function relax(n = 220) { for (const x of nodes.values()) x.wait = false; layoutAnim.on = false; layoutHeat = 0; for (let i = 0; i < n; i++) step(Math.max(0.05, 1 - i / n)); fit(); draw(); }
 async function demoSettle() { clearTimeout(linkTimer); await refreshLinks(); relax(); }
 function restoreRealState() {
   DEMO_ACTIVE(false);
