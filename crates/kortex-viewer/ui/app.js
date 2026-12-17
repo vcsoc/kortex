@@ -9,6 +9,7 @@ const colorOf = s => PAL[hash(s || "") % PAL.length];
 const EDGE_COL = {CALLS:"#6aa9ff",IMPORTS:"#7ddc8a",INHERITS:"#e07be0",IMPLEMENTS:"#c58bff",USES_TYPE:"#f2d45c",REFERENCES:"#8a94a8",READS:"#5fd6d6",WRITES:"#ff6a8b",DOCUMENTS:"#ff9f6a",SPECIFIES:"#ffb36a",MENTIONS:"#9a8a6a",LINKS_TO:"#d49a6a",CONFIGURES:"#b0c25a",SATISFIES:"#6ac2a0",VERIFIES:"#4ad66a",TESTS:"#4ad66a"};
 const ecol = k => EDGE_COL[k] || "#8a94a8";
 let detailFor = {id:null, d:null};
+let DEMO = false; // tutorial mode: a built-in demo graph answers every request (see tour.js)
 let META = null, nodes = new Map(), replaced = new Map(), added = new Map(), edges = [], sel = null, hover = null, matches = new Set();
 let cam = {x:0,y:0,k:1}, enabled = new Set(), heat = 0, linkTimer = 0, busyCount = 0;
 // 3D: a true spatial layout (z is part of the force simulation) viewed through a yaw/pitch camera.
@@ -19,6 +20,7 @@ const cv = $("c"), ctx = cv.getContext("2d");
 
 // One protocol, two transports: Tauri IPC in the desktop app, same-origin fetch in the browser.
 async function api(path, params, body) {
+  if (DEMO) return demoApi(path, params || {}, body);
   busy(1);
   try {
     if (TAURI) {
@@ -340,9 +342,8 @@ async function load(repo) {
     $("meta").textContent = META.files + " files · " + META.symbols + " symbols · " + META.relationships + " relationships · generation " + META.generation.slice(0, 8);
     // Code relationships first; documentation links are one click away (they can outnumber code
     // links between top-level folders and would otherwise bury them).
-    checkboxes.clear();
-    for (const k of META.edge_kinds) { const on = !DOC_KINDS.has(k); if (on) enabled.add(k); const l = el("label"), cb = document.createElement("input"), sw = el("i"); cb.type = "checkbox"; cb.checked = on; sw.style.background = ecol(k); cb.onchange = () => { cb.checked ? enabled.add(k) : enabled.delete(k); $("docs").classList.toggle("on", [...DOC_KINDS].some(x => enabled.has(x))); draw(); note(); }; checkboxes.set(k, cb); l.append(cb, sw, document.createTextNode(k)); $("kinds").append(l); }
-    $("docs").classList.remove("on");
+    for (const k of META.edge_kinds) if (!DOC_KINDS.has(k)) enabled.add(k);
+    buildKindControls();
     resize();
     addNodes(first.start.nodes, null, null); clearTimeout(linkTimer); edges = first.links.edges.filter(e => nodes.has(e.a) && nodes.has(e.b)); note(); side();
     // Draw the first frame synchronously (the window may still be hidden, where animation frames
@@ -355,6 +356,16 @@ async function load(repo) {
     report("first view since page start", took);
     requestAnimationFrame(() => requestAnimationFrame(() => report("first paint after load start", performance.now() - t0)));
   } catch (e) { $("side").textContent = "Cannot load graph: " + (e.message || e); }
+}
+// Relationship filter checkboxes for the current META and `enabled` set.
+function buildKindControls() {
+  $("kinds").replaceChildren(); checkboxes.clear();
+  for (const k of META.edge_kinds) {
+    const l = el("label"), cb = document.createElement("input"), sw = el("i"); cb.type = "checkbox"; cb.checked = enabled.has(k); sw.style.background = ecol(k);
+    cb.onchange = () => { cb.checked ? enabled.add(k) : enabled.delete(k); $("docs").classList.toggle("on", [...DOC_KINDS].some(x => enabled.has(x))); draw(); note(); };
+    checkboxes.set(k, cb); l.append(cb, sw, document.createTextNode(k)); $("kinds").append(l);
+  }
+  $("docs").classList.toggle("on", [...DOC_KINDS].some(x => enabled.has(x)));
 }
 async function pickProject() {
   const r = await TAURI("projects"); const p = $("picker"); p.replaceChildren(el("h2", "Choose an indexed project"));

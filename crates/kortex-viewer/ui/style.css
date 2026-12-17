@@ -33,3 +33,21 @@ button.icon{display:inline-flex;align-items:center;justify-content:center;paddin
 button.on{background:#1f3b66;border-color:var(--acc)}
 
 .hidden{display:none}
+
+#menu{position:absolute;left:8px;top:44px;z-index:30;min-width:230px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 10px 30px #000a}
+#menu button{display:flex;justify-content:space-between;gap:16px;width:100%;text-align:left;border:0;background:transparent;padding:7px 10px;border-radius:5px}
+#menu button:hover,#menu button:focus{background:#1f2a40;outline:none}
+#menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+#menu kbd{color:var(--mute);font:inherit;font-size:11px}
+#tour{position:fixed;inset:0;z-index:100}
+#tour-spot{position:absolute;border-radius:8px;border:2px solid var(--acc);box-shadow:0 0 0 9999px rgba(6,8,12,.66);pointer-events:none;transition:left .18s,top .18s,width .18s,height .18s}
+#tour-spot.none{border-color:transparent;box-shadow:0 0 0 9999px rgba(6,8,12,.72)}
+#tour-spot.pulse{animation:tourPulse 1.6s ease-in-out infinite}
+@keyframes tourPulse{0%,100%{border-color:var(--acc)}50%{border-color:#bcd7ff}}
+#tour-card{position:absolute;width:370px;max-width:calc(100vw - 24px);background:var(--panel);border:1px solid var(--acc);border-radius:10px;padding:14px 16px;box-shadow:0 14px 40px #000c}
+#tour-card h3{margin:2px 0 6px;font-size:15px}
+#tour-card p{margin:0 0 12px;color:var(--fg);line-height:1.5}
+.tour-count{color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.tour-actions{display:flex;gap:8px;justify-content:flex-end}
+.tour-actions button.primary{background:#1f3b66;border-color:var(--acc)}
+.tour-actions #tour-end{margin-right:auto}

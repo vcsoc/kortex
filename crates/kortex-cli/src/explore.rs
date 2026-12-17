@@ -173,6 +173,7 @@ fn error(stream: &mut TcpStream, status: &str, code: &str, message: &str) {
 const INDEX: &str = include_str!("../../kortex-viewer/ui/index.html");
 const APP_JS: &str = include_str!("../../kortex-viewer/ui/app.js");
 const STYLE: &str = include_str!("../../kortex-viewer/ui/style.css");
+const TOUR_JS: &str = include_str!("../../kortex-viewer/ui/tour.js");
 
 fn handle(stream: &mut TcpStream, view: &Mutex<GraphView>, token: &str, port: u16, seen: &Seen) {
     let Ok(Some(req)) = read_request(stream) else {
@@ -232,6 +233,15 @@ fn handle(stream: &mut TcpStream, view: &Mutex<GraphView>, token: &str, port: u1
                     "200 OK",
                     "text/javascript; charset=utf-8",
                     APP_JS.as_bytes(),
+                    false,
+                );
+            }
+            "/tour.js" => {
+                return respond(
+                    stream,
+                    "200 OK",
+                    "text/javascript; charset=utf-8",
+                    TOUR_JS.as_bytes(),
                     false,
                 );
             }
