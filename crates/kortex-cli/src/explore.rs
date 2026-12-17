@@ -218,7 +218,9 @@ fn handle(stream: &mut TcpStream, view: &Mutex<GraphView>, token: &str, port: u1
     if req.method == "GET" {
         match req.path.as_str() {
             "/" => {
-                let page = INDEX.replace("__KEY__", token);
+                let page = INDEX
+                    .replace("__KEY__", token)
+                    .replace("__VERSION__", env!("CARGO_PKG_VERSION"));
                 return respond(
                     stream,
                     "200 OK",

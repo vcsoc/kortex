@@ -133,10 +133,11 @@ fn main() {
                 handle(&views, repo, "GET", "/api/open", &HashMap::new(), "").ok()
             });
             let script = format!(
-                "window.__KORTEX_INITIAL__ = {}; window.__KORTEX_OPEN__ = {}; window.__KORTEX_TIMING__ = {};",
+                "window.__KORTEX_INITIAL__ = {}; window.__KORTEX_OPEN__ = {}; window.__KORTEX_TIMING__ = {}; window.__KORTEX_VERSION__ = \"{}\";",
                 serde_json::to_string(&initial).unwrap_or_else(|_| "null".into()),
                 first.map_or_else(|| "null".into(), |v| v.to_string().replace('<', "\\u003c")),
-                std::env::var_os("KORTEX_VIEWER_TIMING").is_some()
+                std::env::var_os("KORTEX_VIEWER_TIMING").is_some(),
+                env!("CARGO_PKG_VERSION")
             );
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Kortex / Graph explorer")

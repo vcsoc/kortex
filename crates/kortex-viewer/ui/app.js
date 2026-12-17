@@ -13,9 +13,41 @@ let DEMO = false; // tutorial mode: a built-in demo graph answers every request 
 let META = null, nodes = new Map(), replaced = new Map(), added = new Map(), edges = [], sel = null, hover = null, matches = new Set();
 let cam = {x:0,y:0,k:1}, enabled = new Set(), heat = 0, linkTimer = 0, busyCount = 0;
 // 3D: a true spatial layout (z is part of the force simulation) viewed through a yaw/pitch camera.
-let mode3d = false, spin = false, rot = {yaw:0.7, pitch:-0.38}, pivot = {x:0, y:0, z:0};
+let mode3d = true, spin = false, rot = {yaw:0.7, pitch:-0.38}, pivot = {x:0, y:0, z:0};
 const DOC_KINDS = new Set(["DOCUMENTS","SPECIFIES","MENTIONS","LINKS_TO","CONFIGURES","SATISFIES","VERIFIES"]);
 const pills = new Map();
+// ---- node appearance: folders and files are icons, symbols are circles with a kind glyph ----
+const ICON_D = {
+  folder: "M3 6.5A2.5 2.5 0 0 1 5.5 4H10l2 2.5h6.5A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z",
+  folderEdge: "M3 9.5h18",
+  file: "M6.5 3H14l5 5v11.5A1.5 1.5 0 0 1 17.5 21h-11A1.5 1.5 0 0 1 5 19.5v-15A1.5 1.5 0 0 1 6.5 3z",
+  fold: "M14 3v4a1 1 0 0 0 1 1h4",
+};
+const ICON = Object.fromEntries(Object.entries(ICON_D).map(([k, d]) => [k, new Path2D(d)]));
+// glyph (drawn inside the circle), colour, display name
+const KIND_STYLE = {
+  function: {g: "ƒ", c: "#6aa9ff", n: "Function"}, method: {g: "m", c: "#5fd6d6", n: "Method"}, constructor: {g: "+", c: "#4fb3a0", n: "Constructor"},
+  class: {g: "C", c: "#ff9f6a", n: "Class"}, struct: {g: "S", c: "#f2c14e", n: "Struct"}, enum: {g: "E", c: "#a68bff", n: "Enum"},
+  interface: {g: "I", c: "#7ddc8a", n: "Interface"}, trait: {g: "T", c: "#b0c25a", n: "Trait"}, type_alias: {g: "t", c: "#e07be0", n: "Type alias"},
+  module: {g: "M", c: "#8aa0c8", n: "Module"}, namespace: {g: "N", c: "#8aa0c8", n: "Namespace"}, table: {g: "#", c: "#e0b050", n: "Table"},
+  view: {g: "v", c: "#d49a6a", n: "View"}, test: {g: "✓", c: "#4ad66a", n: "Test"}, route: {g: "→", c: "#ffb36a", n: "Route"},
+  doc_section: {g: "§", c: "#c0c7d8", n: "Doc section"}, doc_requirement: {g: "R", c: "#ff6a8b", n: "Requirement"}, config_key: {g: "k", c: "#b0c25a", n: "Config key"},
+};
+const LANG_STYLE = {
+  typescript: ["#4f8cff", "ts"], javascript: ["#f2d45c", "js"], python: ["#6aa0d8", "py"], rust: ["#e0915f", "rs"], go: ["#5fd6d6", "go"], java: ["#e76f51", "jv"],
+  kotlin: ["#a68bff", "kt"], swift: ["#ff8a5c", "sw"], scala: ["#e0556b", "sc"], csharp: ["#7ddc8a", "c#"], c: ["#8aa0c8", "c"], cpp: ["#6a8fd0", "c+"],
+  ruby: ["#d9486a", "rb"], php: ["#8a7fd0", "ph"], lua: ["#5b74e0", "lu"], bash: ["#7ddc8a", "sh"], dart: ["#4fc3d9", "da"], zig: ["#f2a93b", "zg"],
+  sql: ["#e0b050", "sq"], json: ["#b0c25a", "{}"], yaml: ["#c58bff", "ym"], toml: ["#9a8a6a", "tm"], markdown: ["#c0c7d8", "md"], html: ["#ff9f6a", "<>"],
+  rst: ["#c0c7d8", "rt"], asciidoc: ["#c0c7d8", "ad"], text: ["#8a94a8", "tx"], document: ["#d49a6a", "dc"], gdscript: ["#6ac2a0", "gd"], godot: ["#6ac2a0", "gt"],
+};
+function nodeStyle(d) {
+  if (d.t === "d") return {color: colorOf((d.path || "").split("/")[0])};
+  if (d.t === "f") { const l = LANG_STYLE[d.lang]; return {color: l ? l[0] : colorOf(d.lang), tag: l ? l[1] : ""}; }
+  const k = KIND_STYLE[d.kind]; return {color: k ? k.c : colorOf(d.kind), glyph: k ? k.g : "•"};
+}
+// All drawing goes through one coalesced requestAnimationFrame so a burst of changes paints once.
+let drawQueued = false, depthSm = null, prevEdges = [], prevAt = -1e9, edgesAt = -1e9, lastZoom = "", camAnim = 0, busyTimer = 0;
+function draw() { if (drawQueued) return; drawQueued = true; requestAnimationFrame(() => { drawQueued = false; paint(); }); }
 let projectTitle = "";
 // The project name lives in the window's title bar (native in the desktop app, the tab in a browser).
 function setProjectTitle(name) {
@@ -45,7 +77,11 @@ async function api(path, params, body) {
     const j = await r.json(); if (!r.ok) throw new Error((j.error && j.error.message) || r.statusText); return j;
   } finally { busy(-1); }
 }
-function busy(d) { busyCount += d; $("busy").style.display = busyCount > 0 ? "block" : "none"; }
+function busy(d) {
+  busyCount += d;
+  if (busyCount > 0 && !busyTimer) busyTimer = setTimeout(() => { $("busy").style.display = "block"; }, 350); // never flashes for fast calls
+  if (busyCount <= 0) { busyCount = 0; clearTimeout(busyTimer); busyTimer = 0; $("busy").style.display = "none"; }
+}
 
 function addNodes(list, near, parent) {
   let n = 0;
@@ -57,14 +93,14 @@ function addNodes(list, near, parent) {
     const a = (hash(d.id) % 628) / 100, b = ((hash(d.id + "z") % 1000) / 1000 - 0.5) * 2;
     // In 3D, seed on a sphere so the layout starts spatial instead of flat.
     const flat = mode3d ? Math.sqrt(1 - b * b) : 1;
-    nodes.set(d.id, {d, x:base.x + (near ? j() : Math.cos(a) * ring * flat), y:base.y + (near ? j() : Math.sin(a) * ring * flat), z:(base.z || 0) + (mode3d ? (near ? j() : b * ring) : 0), vx:0, vy:0, vz:0, parent:parent || null, kids:new Set(), r:radius(d)});
+    nodes.set(d.id, {d, x:base.x + (near ? j() : Math.cos(a) * ring * flat), y:base.y + (near ? j() : Math.sin(a) * ring * flat), z:(base.z || 0) + (mode3d ? (near ? j() : b * ring) : 0), vx:0, vy:0, vz:0, parent:parent || null, kids:new Set(), r:radius(d), born:near ? performance.now() : -1e9});
     if (parent && nodes.has(parent)) nodes.get(parent).kids.add(d.id);
     n++;
   }
   if (n) { heat = Math.max(heat, 150); requestAnimationFrame(tick); scheduleLinks(); }
   return n;
 }
-function radius(d) { return d.t === "d" ? 7 + Math.min(14, Math.sqrt(d.files || 1)) : d.t === "f" ? 4 + Math.min(8, Math.sqrt(d.deg || 0)) : 3 + Math.min(9, Math.sqrt(d.deg || 0) * 1.2); }
+function radius(d) { return d.t === "d" ? 9 + Math.min(14, Math.sqrt(d.files || 1)) : d.t === "f" ? 8 + Math.min(7, Math.sqrt(d.deg || 0) * 0.8) : 7 + Math.min(8, Math.sqrt(d.deg || 0) * 0.7); }
 function removeNode(id) {
   const nd = nodes.get(id); if (!nd) return;
   for (const k of [...nd.kids]) removeNode(k);
@@ -73,7 +109,8 @@ function removeNode(id) {
 function scheduleLinks() { clearTimeout(linkTimer); linkTimer = setTimeout(refreshLinks, 120); }
 async function refreshLinks() {
   const r = await api("/api/links", {}, {ids:[...nodes.keys()]});
-  edges = r.edges.filter(e => nodes.has(e.a) && nodes.has(e.b)); draw(); note();
+  // Cross-fade old and new links instead of swapping them, so nothing pops.
+  prevEdges = edges; prevAt = performance.now(); edges = r.edges.filter(e => nodes.has(e.a) && nodes.has(e.b)); edgesAt = prevAt; draw(); note();
 }
 function note() { const shown = edges.filter(e => enabledKinds(e).length).length; $("note").textContent = nodes.size + " nodes · " + shown + " links drawn (resolved only) of " + META.files + " files / " + META.symbols + " symbols"; }
 
@@ -83,21 +120,21 @@ async function expand(id) {
   const r = await api("/api/children", {id});
   if (!r.nodes.length) { flash(id + " has nothing to expand"); return; }
   replaced.set(id, {d:nd.d, parent:nd.parent});
-  const at = {x:nd.x, y:nd.y}, parent = nd.parent;
+  const at = {x:nd.x, y:nd.y, z:nd.z || 0}, parent = nd.parent;
   nodes.delete(id); if (parent && nodes.has(parent)) nodes.get(parent).kids.delete(id);
   addNodes(r.nodes, at, id);
   // Children hang from a ghost entry so collapse can find them.
-  const ghost = {d:nd.d, x:at.x, y:at.y, vx:0, vy:0, parent, kids:new Set(r.nodes.map(c => c.id)), r:0, ghost:true};
+  const ghost = {d:nd.d, x:at.x, y:at.y, z:at.z, vx:0, vy:0, vz:0, parent, kids:new Set(r.nodes.map(c => c.id)), r:0, ghost:true};
   nodes.set(id, ghost); ghost.hidden = true;
   if (r.total > r.shown) flash(r.shown + " of " + r.total + " shown — use search to reach the rest");
   if (sel === id) sel = null; side();
 }
 function collapse(id) {
   const g = nodes.get(id); if (!g || !g.ghost) return;
-  let x = 0, y = 0, n = 0;
-  for (const k of [...g.kids]) { const c = nodes.get(k); if (c) { x += c.x; y += c.y; n++; } removeNode(k); }
+  let x = 0, y = 0, z = 0, n = 0;
+  for (const k of [...g.kids]) { const c = nodes.get(k); if (c) { x += c.x; y += c.y; z += c.z || 0; n++; } removeNode(k); }
   const info = replaced.get(id); replaced.delete(id); nodes.delete(id);
-  const nd = {d:info.d, x:n ? x / n : g.x, y:n ? y / n : g.y, vx:0, vy:0, parent:info.parent, kids:new Set(), r:radius(info.d)};
+  const nd = {d:info.d, x:n ? x / n : g.x, y:n ? y / n : g.y, z:n ? z / n : g.z || 0, vx:0, vy:0, vz:0, parent:info.parent, kids:new Set(), r:radius(info.d)};
   nodes.set(id, nd); if (info.parent && nodes.has(info.parent)) nodes.get(info.parent).kids.add(id);
   heat = 80; requestAnimationFrame(tick); scheduleLinks(); select(id);
 }
@@ -105,7 +142,7 @@ async function showNeighbors(id) {
   const nd = nodes.get(id); if (!nd) return;
   const r = await api("/api/neighbors", {id});
   const fresh = r.nodes.filter(n => !nodes.has(n.id)), list = [];
-  addNodes(fresh, {x:nd.x, y:nd.y}, null); for (const n of fresh) list.push(n.id);
+  addNodes(fresh, {x:nd.x, y:nd.y, z:nd.z || 0}, null); for (const n of fresh) list.push(n.id);
   added.set(id, (added.get(id) || []).concat(list));
   flash(r.nodes.length + " neighbours" + (r.total > r.nodes.length ? " of " + r.total + " (strongest shown)" : "") + ", " + fresh.length + " new");
   side();
@@ -139,7 +176,7 @@ function step(alpha) {
     }
   });
   for (const e of edges) {
-    const a = nodes.get(e.a), b = nodes.get(e.b); if (!a || !b) continue;
+    const a = nodes.get(e.a), b = nodes.get(e.b); if (!a || !b || a.ghost || b.ghost) continue;
     const rx = b.x - a.x, ry = b.y - a.y, rz = Z ? b.z - a.z : 0, d = Math.sqrt(rx * rx + ry * ry + rz * rz) + 0.01, f = (d - 70) * 0.015 * alpha * Math.min(3, 1 + Math.log2(e.n));
     a.vx += rx / d * f; a.vy += ry / d * f; a.vz += rz / d * f; b.vx -= rx / d * f; b.vy -= ry / d * f; b.vz -= rz / d * f;
   }
@@ -148,6 +185,8 @@ function step(alpha) {
     a.vx -= a.x * 0.0015 * alpha; a.vy -= a.y * 0.0015 * alpha; a.vz -= a.z * 0.0015 * alpha;
     a.x += clamp(a.vx); a.y += clamp(a.vy); a.z = Z ? a.z + clamp(a.vz) : 0;
     a.vx *= 0.6; a.vy *= 0.6; a.vz = Z ? a.vz * 0.6 : 0;
+    // A single bad value must never spread through the springs: reset it.
+    if (!Number.isFinite(a.x + a.y + a.z + a.vx + a.vy + a.vz)) { a.x = a.y = a.z = a.vx = a.vy = a.vz = 0; }
   }
 }
 function tick() {
@@ -156,21 +195,34 @@ function tick() {
   for (let i = 0; i < 3 && heat > 0; i++, heat--) step(alpha);
   draw(); if (heat > 0) requestAnimationFrame(tick);
 }
-function resize() { const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1; cv.width = Math.max(1, r.width * dpr); cv.height = Math.max(1, r.height * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); draw(); }
-function fit() {
-  const list = [...nodes.values()].filter(n => !n.ghost); if (!list.length) return;
+function resize() { const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1; cv.width = Math.max(1, r.width * dpr); cv.height = Math.max(1, r.height * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); paint(); /* resizing clears the canvas: repaint in the same task */ }
+function fitTarget() {
+  const list = [...nodes.values()].filter(n => !n.ghost); if (!list.length) return null;
   const r = cv.getBoundingClientRect();
   if (mode3d) {
-    // Rotate about the centroid; size the cloud to fit whatever the current orientation is.
     let cx = 0, cy = 0, cz = 0; for (const a of list) { cx += a.x; cy += a.y; cz += a.z; }
-    pivot = {x:cx / list.length, y:cy / list.length, z:cz / list.length};
-    let R = 1; for (const a of list) R = Math.max(R, Math.hypot(a.x - pivot.x, a.y - pivot.y, a.z - pivot.z));
-    cam.k = Math.min(Math.min(r.width, r.height) * 0.42 / R, 3); cam.x = 0; cam.y = 0; draw(); return;
+    const p = {x:cx / list.length, y:cy / list.length, z:cz / list.length};
+    let R = 1; for (const a of list) R = Math.max(R, Math.hypot(a.x - p.x, a.y - p.y, a.z - p.z));
+    return {k:Math.min(Math.min(r.width, r.height) * 0.42 / R, 3), x:0, y:0, pivot:p};
   }
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   for (const a of list) { x0 = Math.min(x0, a.x); y0 = Math.min(y0, a.y); x1 = Math.max(x1, a.x); y1 = Math.max(y1, a.y); }
-  cam.k = Math.min((r.width - 80) / Math.max(1, x1 - x0), (r.height - 80) / Math.max(1, y1 - y0), 3);
-  cam.x = -((x0 + x1) / 2) * cam.k; cam.y = -((y0 + y1) / 2) * cam.k; draw();
+  const k = Math.min((r.width - 80) / Math.max(1, x1 - x0), (r.height - 80) / Math.max(1, y1 - y0), 3);
+  return {k, x:-((x0 + x1) / 2) * k, y:-((y0 + y1) / 2) * k, pivot:{...pivot}};
+}
+// Frame everything. `animate` eases the camera there instead of snapping.
+function fit(animate) {
+  const to = fitTarget(); if (!to) return;
+  cancelAnimationFrame(camAnim);
+  if (animate !== true) { cam.k = to.k; cam.x = to.x; cam.y = to.y; pivot = to.pivot; draw(); return; }
+  const from = {k:cam.k, x:cam.x, y:cam.y, p:{...pivot}}, t0 = performance.now(), lerp = (a, b, e) => a + (b - a) * e;
+  const run = () => {
+    const t = Math.min(1, (performance.now() - t0) / 320), e = 1 - Math.pow(1 - t, 3);
+    cam.k = lerp(from.k, to.k, e); cam.x = lerp(from.x, to.x, e); cam.y = lerp(from.y, to.y, e);
+    pivot = {x:lerp(from.p.x, to.pivot.x, e), y:lerp(from.p.y, to.pivot.y, e), z:lerp(from.p.z, to.pivot.z, e)};
+    draw(); if (t < 1) camAnim = requestAnimationFrame(run);
+  };
+  run();
 }
 // Projection: 2D is a pan/zoom; 3D rotates about the pivot (yaw, then pitch) with perspective.
 function project() {
@@ -187,38 +239,68 @@ function project() {
   }
   return {min, max};
 }
-function nodeColor(d) { return d.t === "d" ? colorOf(d.path.split("/")[0]) : d.t === "f" ? colorOf(d.lang) : colorOf(d.kind); }
 function enabledKinds(e) { return e.kinds.filter(k => enabled.has(META.edge_kinds[k[0]])); }
-function draw() {
+function paint() {
   const r = cv.getBoundingClientRect(); ctx.clearRect(0, 0, r.width, r.height);
+  const zoomText = "Zoom " + Math.round(cam.k * 100) + "%"; if (zoomText !== lastZoom) { lastZoom = zoomText; $("zoom").textContent = zoomText; }
   if (!META) return;
-  const depth = project(), span = Math.max(1, depth.max - depth.min);
-  // Nearer is brighter in 3D, so structure reads without stereo cues.
-  const fade = nd => mode3d ? 1 - 0.7 * ((nd.pd - depth.min) / span) : 1;
+  const now = performance.now(), depth = project();
+  // Smooth the depth range so brightness does not shimmer while the layout settles.
+  depthSm = depthSm ? {min:depthSm.min + (depth.min - depthSm.min) * 0.2, max:depthSm.max + (depth.max - depthSm.max) * 0.2} : {...depth};
+  const span = Math.max(1, depthSm.max - depthSm.min), clamp01 = v => Math.max(0, Math.min(1, v));
+  const fade = nd => mode3d ? 1 - 0.7 * clamp01((nd.pd - depthSm.min) / span) : 1;
+  const born = nd => nd.born === undefined ? 1 : clamp01((now - nd.born) / 240);
+  let animating = false;
   const nbr = new Set(); if (sel) { nbr.add(sel); for (const e of edges) { if (e.a === sel) nbr.add(e.b); if (e.b === sel) nbr.add(e.a); } }
-  for (const e of edges) {
-    const a = nodes.get(e.a), b = nodes.get(e.b); if (!a || !b || a.ghost || b.ghost) continue;
-    const ks = enabledKinds(e); if (!ks.length) continue;
-    const hot = sel && (e.a === sel || e.b === sel), count = ks.reduce((t, k) => t + k[1], 0);
-    ctx.globalAlpha = (sel && !hot ? 0.05 : hot ? 0.95 : e.inferred ? 0.22 : 0.4) * ((fade(a) + fade(b)) / 2);
-    ctx.strokeStyle = ecol(META.edge_kinds[ks[0][0]]); ctx.lineWidth = Math.min(5, 1 + Math.log2(count) * 0.6) * (mode3d ? (a.ps + b.ps) / 2 : 1);
-    ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke();
-  }
+  const drawEdges = (list, mult, allowGhost) => {
+    if (mult <= 0.01) return;
+    for (const e of list) {
+      const a = nodes.get(e.a), b = nodes.get(e.b); if (!a || !b || ((a.ghost || b.ghost) && !allowGhost)) continue;
+      const ks = enabledKinds(e); if (!ks.length) continue;
+      const hot = sel && (e.a === sel || e.b === sel), count = ks.reduce((t, k) => t + k[1], 0);
+      ctx.globalAlpha = (sel && !hot ? 0.05 : hot ? 0.95 : e.inferred ? 0.22 : 0.4) * ((fade(a) + fade(b)) / 2) * mult * Math.min(born(a), born(b));
+      ctx.strokeStyle = ecol(META.edge_kinds[ks[0][0]]); ctx.lineWidth = Math.min(5, 1 + Math.log2(count) * 0.6) * (mode3d ? (a.ps + b.ps) / 2 : 1);
+      ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke();
+    }
+  };
+  const t = clamp01((now - edgesAt) / 180);
+  if (t < 1) { animating = true; drawEdges(prevEdges, 1 - t, true); }
+  drawEdges(edges, t, false);
   ctx.lineWidth = 1;
   const order = [...nodes.entries()].filter(([, n]) => !n.ghost);
-  if (mode3d) order.sort((p, q) => q[1].pd - p[1].pd); // far to near
+  if (mode3d) order.sort((p, q) => q[1].pd - p[1].pd); // far to near (stable for equal depths)
+  ctx.textAlign = "center";
   for (const [id, nd] of order) {
-    const x = nd.px, y = nd.py; if (x < -30 || y < -30 || x > r.width + 30 || y > r.height + 30) continue;
-    const dim = sel && !nbr.has(id), rad = Math.max(2.5, nd.r * Math.min(1.6, Math.max(0.7, cam.k)) * nd.ps);
+    const x = nd.px, y = nd.py; if (x < -40 || y < -40 || x > r.width + 40 || y > r.height + 40) continue;
+    const dim = sel && !nbr.has(id), rad = Math.max(3, nd.r * Math.min(1.5, Math.max(0.55, cam.k)) * nd.ps), st = nodeStyle(nd.d), b = born(nd);
+    if (b < 1) animating = true;
     nd.pr = rad;
-    ctx.globalAlpha = (dim ? 0.15 : 1) * fade(nd); ctx.fillStyle = nodeColor(nd.d);
-    ctx.beginPath(); if (nd.d.t === "d") ctx.rect(x - rad, y - rad, rad * 2, rad * 2); else ctx.arc(x, y, rad, 0, 6.283); ctx.fill();
-    if (id === sel || matches.has(id)) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1; }
-    const near = !mode3d || fade(nd) > 0.55;
-    const showLabel = !dim && near && (nd.d.t === "d" || id === sel || id === hover || matches.has(id) || nbr.has(id) || cam.k > 1.4 || nodes.size < 60);
-    if (showLabel) { ctx.globalAlpha = Math.max(0.5, fade(nd)); ctx.fillStyle = "#dfe5f1"; ctx.font = Math.round(11 * (mode3d ? Math.min(1.4, Math.max(0.8, nd.ps)) : 1)) + "px system-ui"; ctx.fillText(nd.d.name, x + rad + 3, y + 3); }
+    ctx.globalAlpha = (dim ? 0.15 : 1) * fade(nd) * b; ctx.fillStyle = st.color;
+    const picked = id === sel || matches.has(id);
+    if (nd.d.t === "s") {
+      ctx.beginPath(); ctx.arc(x, y, rad, 0, 6.283); ctx.fill();
+      if (picked) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1; }
+      if (rad >= 6.5 && st.glyph) { ctx.fillStyle = "#0d1017"; ctx.font = "bold " + Math.round(rad * 1.15) + "px system-ui"; ctx.fillText(st.glyph, x, y + rad * 0.4); }
+    } else {
+      // Folder / file icon: SVG path data scaled to the node size.
+      const size = rad * 2.5, sc = size / 24;
+      ctx.save(); ctx.translate(x - size / 2, y - size / 2); ctx.scale(sc, sc);
+      ctx.fill(nd.d.t === "d" ? ICON.folder : ICON.file);
+      ctx.lineWidth = 1.5; ctx.lineJoin = "round";
+      if (nd.d.t === "d") { ctx.strokeStyle = "rgba(255,255,255,.4)"; ctx.stroke(ICON.folderEdge); }
+      else { ctx.strokeStyle = "rgba(13,16,23,.5)"; ctx.stroke(ICON.fold); }
+      if (picked) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2 / sc * 1.6; ctx.stroke(nd.d.t === "d" ? ICON.folder : ICON.file); }
+      ctx.restore();
+      if (nd.d.t === "f" && st.tag && rad >= 9) { ctx.fillStyle = "#0d1017"; ctx.font = "bold " + Math.round(rad * 0.7) + "px system-ui"; ctx.fillText(st.tag, x, y + rad * 0.62); }
+    }
+    ctx.textAlign = "left";
+    const lab = mode3d ? clamp01((fade(nd) - 0.35) / 0.25) : 1; // fades out with distance instead of popping
+    const wanted = !dim && (nd.d.t === "d" || id === sel || id === hover || matches.has(id) || nbr.has(id) || cam.k > 1.4 || nodes.size < 60);
+    if (wanted && lab > 0.02) { ctx.globalAlpha = Math.max(0.5, fade(nd)) * lab * b; ctx.fillStyle = "#dfe5f1"; ctx.font = Math.round(11 * (mode3d ? Math.min(1.4, Math.max(0.8, nd.ps)) : 1)) + "px system-ui"; ctx.fillText(nd.d.name, x + rad * 1.25 + 3, y + 4); }
+    ctx.textAlign = "center";
   }
-  ctx.globalAlpha = 1;
+  ctx.textAlign = "left"; ctx.globalAlpha = 1;
+  if (animating) draw();
 }
 function pick(px, py) {
   let best = null, bd = 1e9, bz = 1e9;
@@ -240,7 +322,7 @@ async function select(id) {
 }
 function side(detail) {
   const s = $("side"); s.replaceChildren();
-  if (!sel || !nodes.has(sel)) { s.append(el("div", "Start from the modules shown, double-click (or Expand) to open one, search to jump anywhere. Squares are folders, small circles files and symbols.", "k")); return; }
+  if (!sel || !nodes.has(sel)) { s.append(el("div", "Start from the modules shown, double-click (or Expand) to open one, search to jump anywhere. Folder icons are folders, file icons are files and circles are symbols (the Legend in the Explore tab explains the icons, letters and colours).", "k")); return; }
   if (!detail && detailFor.id === sel) detail = detailFor.d;
   const nd = nodes.get(sel), d = nd.d;
   s.append(el("h2", d.t === "s" ? d.qn || d.name : d.path || d.name));
@@ -284,8 +366,8 @@ async function runSearch() {
 }
 $("q").onkeydown = e => { if (e.key === "Enter") { const first = document.querySelector("#results li"); if (first) first.click(); } };
 // ---- wiring ----
-$("fit").onclick = fit;
-$("reset").onclick = async () => { nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); const st = await api("/api/start"); addNodes(st.nodes, null, null); setTimeout(fit, 700); side(); };
+$("fit").onclick = () => fit(true);
+$("reset").onclick = async () => { nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); const st = await api("/api/start"); addNodes(st.nodes, null, null); setTimeout(() => fit(true), 700); side(); };
 let drag = null;
 cv.oncontextmenu = e => e.preventDefault();
 cv.onmousedown = e => {
@@ -321,7 +403,7 @@ function setMode3d(on) {
   const R = 200 + 8 * nodes.size;
   for (const n of nodes.values()) { n.vz = 0; n.z = on ? (Math.random() - 0.5) * R : 0; }
   if (!on) { spin = false; $("spin").classList.remove("on"); rot = {yaw:0.7, pitch:-0.38}; }
-  heat = 260; requestAnimationFrame(tick); setTimeout(fit, 900); fit();
+  heat = 260; requestAnimationFrame(tick); setTimeout(() => fit(true), 900); fit(true);
   $("note").textContent = on ? "3D · drag: rotate · shift-drag or right-drag: pan · wheel: zoom · press 3 to toggle" : ""; setTimeout(note, 5000);
 }
 function spinLoop() { if (!mode3d || !spin) return; if (!drag) { rot.yaw += 0.006; draw(); } requestAnimationFrame(spinLoop); }
@@ -335,6 +417,7 @@ $("docs").onclick = () => setDocs(![...DOC_KINDS].some(k => enabled.has(k)));
 function report(label, ms) { if (TAURI && window.__KORTEX_TIMING__) TAURI("timing", {label, ms}).catch(() => {}); }
 window.addEventListener("error", e => report("JS ERROR " + e.message, 0));
 window.addEventListener("unhandledrejection", e => report("JS REJECTION " + (e.reason && e.reason.message || e.reason), 0));
+{ const v = window.__KORTEX_VERSION__ || $("version").dataset.version; if (v && v !== "__VERSION__") $("version").textContent = "Kortex v" + v; }
 let currentGeneration = null;
 setInterval(async () => {
   if (!META) return;
@@ -356,18 +439,32 @@ async function load(repo) {
     // Code relationships first; documentation links are one click away (they can outnumber code
     // links between top-level folders and would otherwise bury them).
     for (const k of META.edge_kinds) if (!DOC_KINDS.has(k)) enabled.add(k);
-    buildKindControls();
+    buildKindControls(); buildLegend();
     resize();
     addNodes(first.start.nodes, null, null); clearTimeout(linkTimer); edges = first.links.edges.filter(e => nodes.has(e.a) && nodes.has(e.b)); note(); side();
     // Draw the first frame synchronously (the window may still be hidden, where animation frames
     // do not run), then reveal the window; the layout then settles visibly.
-    fit(); draw(); if (TAURI) TAURI("show_window").catch(() => {}); setTimeout(fit, 800);
+    fit(); paint(); if (TAURI) TAURI("show_window").catch(() => {}); setTimeout(() => fit(true), 800);
     // Measured from navigation start, so it includes the page's own startup, not just data.
     const took = Math.round(performance.now());
     $("meta").textContent += " · first view " + took + " ms";
     report("first view since page start", took);
     requestAnimationFrame(() => requestAnimationFrame(() => report("first paint after load start", performance.now() - t0)));
   } catch (e) { showTab("details"); $("side").textContent = "Cannot load graph: " + (e.message || e); }
+}
+// Legend: what each shape, glyph and colour means.
+function buildLegend() {
+  const body = $("legendBody"); body.replaceChildren();
+  const svg = (d, fill, extra) => { const n = "http://www.w3.org/2000/svg", e = document.createElementNS(n, "svg"); e.setAttribute("width", "18"); e.setAttribute("height", "18"); e.setAttribute("viewBox", "0 0 24 24"); for (const p of [d, extra].filter(Boolean)) { const path = document.createElementNS(n, "path"); path.setAttribute("d", p); path.setAttribute(p === d ? "fill" : "stroke", p === d ? fill : "rgba(255,255,255,.45)"); if (p !== d) { path.setAttribute("fill", "none"); path.setAttribute("stroke-width", "1.5"); } e.append(path); } return e; };
+  const row = (icon, label) => { const r = el("div", undefined, "leg"); r.append(icon, el("span", label)); return r; };
+  const dot = (kind) => { const s = KIND_STYLE[kind], d = el("span", s.g, "leg-dot"); d.style.background = s.c; return d; };
+  body.append(el("h3", "Folders and files"));
+  body.append(row(svg(ICON_D.folder, "#ff9f6a", ICON_D.folderEdge), "Folder (colour = top-level area)"));
+  body.append(row(svg(ICON_D.file, "#4f8cff", ICON_D.fold), "File (colour and tag = language)"));
+  const langs = Object.keys((META && META.languages) || {}).filter(l => LANG_STYLE[l]);
+  if (langs.length) { const w = el("div", undefined, "leg-langs"); for (const l of langs) { const c = el("span", LANG_STYLE[l][1] + " " + l, "leg-chip"); c.style.borderColor = LANG_STYLE[l][0]; c.style.color = LANG_STYLE[l][0]; w.append(c); } body.append(w); }
+  body.append(el("h3", "Symbols (circles)"));
+  for (const k of Object.keys(KIND_STYLE)) body.append(row(dot(k), KIND_STYLE[k].n));
 }
 // Relationship filters as colour pills: click to toggle a kind on or off.
 function setPill(k, on) { const p = pills.get(k); if (!p) return; p.classList.toggle("on", on); p.setAttribute("aria-pressed", String(on)); on ? enabled.add(k) : enabled.delete(k); }

@@ -26,7 +26,6 @@ canvas{width:100%;height:100%;display:block;cursor:grab}canvas.drag{cursor:grabb
 .pane pre{white-space:pre-wrap;word-break:break-word;background:#10141c;border:1px solid var(--line);border-radius:5px;padding:6px;margin:6px 0;max-height:360px;overflow:auto}
 .row{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 #tip{position:absolute;pointer-events:none;background:#000c;border:1px solid var(--line);border-radius:5px;padding:3px 7px;display:none;max-width:460px;word-break:break-all}
-#note{position:absolute;left:10px;bottom:8px;color:var(--mute);background:#0f1218cc;padding:3px 8px;border-radius:5px}
 #busy{position:absolute;right:10px;top:8px;color:var(--acc);display:none}
 #picker{position:absolute;inset:0;background:var(--bg);display:none;overflow:auto;padding:24px}
 #picker h2{margin:0 0 12px}#picker button{display:block;width:100%;max-width:640px;text-align:left;margin:6px 0;padding:8px 10px}
@@ -61,3 +60,12 @@ button.on{background:#1f3b66;border-color:var(--acc)}
 .pill:hover{opacity:.85}
 .pill.on{opacity:1;color:#fff;background:color-mix(in srgb,var(--c) 38%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--c) 55%,transparent) inset}
 .pill:not(.on){text-decoration:line-through;text-decoration-color:#ffffff40}
+
+#statusbar{display:flex;align-items:center;gap:18px;padding:3px 12px;font-size:11px;color:var(--mute);background:var(--panel);border-top:1px solid var(--line);min-height:24px}
+#statusbar #note{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#statusbar #zoom{min-width:74px;font-variant-numeric:tabular-nums}
+#legend{margin:10px 0}#legend summary{cursor:pointer;color:var(--mute)}
+.leg{display:flex;align-items:center;gap:8px;padding:2px 0;color:var(--fg)}
+.leg-dot{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;color:#0d1017;font-weight:700;font-size:11px}
+.leg-langs{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
+.leg-chip{border:1px solid;border-radius:999px;padding:0 8px;font-size:11px}
