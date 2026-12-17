@@ -17,6 +17,16 @@ const NONE: u32 = u32::MAX;
 const PAGE: usize = 250;
 const DRAWABLE: &str = "'function','method','constructor','class','struct','enum','trait','interface','type_alias','module','namespace','table','view','test','doc_section','doc_requirement','route'";
 const DOC_KINDS: &str = "'DOCUMENTS','SPECIFIES','MENTIONS','SATISFIES','VERIFIES'";
+/// Documentation, requirement and configuration links: not code dependencies.
+const NON_CODE: [&str; 7] = [
+    "DOCUMENTS",
+    "SPECIFIES",
+    "MENTIONS",
+    "LINKS_TO",
+    "CONFIGURES",
+    "SATISFIES",
+    "VERIFIES",
+];
 /// A node reference: kind (`d`, `f`, `s`) and index (symbols use their id string elsewhere).
 type Ref = (char, u32);
 
@@ -28,6 +38,8 @@ struct Dir {
     nfiles: usize,
     nsyms: usize,
     deg: u64,
+    /// Relationships excluding documentation/configuration links.
+    code_deg: u64,
 }
 struct FileRow {
     path: String,
@@ -54,6 +66,7 @@ pub struct GraphView {
     file_ix: HashMap<String, u32>,
     file_dir: Vec<u32>,
     file_deg: Vec<u64>,
+    file_code_deg: Vec<u64>,
     dirs: Vec<Dir>,
     dir_ix: HashMap<String, u32>,
     kinds: Vec<String>,
@@ -151,6 +164,7 @@ impl GraphView {
             nfiles: 0,
             nsyms: 0,
             deg: 0,
+            code_deg: 0,
         }];
         let mut dir_ix: HashMap<String, u32> = HashMap::from([(String::new(), 0)]);
         let mut file_dir = vec![0u32; files.len()];
@@ -175,6 +189,7 @@ impl GraphView {
                             nfiles: 0,
                             nsyms: 0,
                             deg: 0,
+                            code_deg: 0,
                         });
                         dirs[parent as usize].subdirs.push(d);
                         dir_ix.insert(acc.clone(), d);
@@ -187,6 +202,7 @@ impl GraphView {
         }
         let mut file_edges = vec![];
         let mut file_deg = vec![0u64; files.len()];
+        let mut file_code_deg = vec![0u64; files.len()];
         {
             let mut stmt = conn
                 .prepare(
@@ -213,6 +229,10 @@ impl GraphView {
                 };
                 file_deg[s as usize] += n as u64;
                 file_deg[d as usize] += n as u64;
+                if !NON_CODE.contains(&kind.as_str()) {
+                    file_code_deg[s as usize] += n as u64;
+                    file_code_deg[d as usize] += n as u64;
+                }
                 file_edges.push(FileEdge {
                     src: s,
                     dst: d,
@@ -229,6 +249,7 @@ impl GraphView {
                 dir.nfiles += 1;
                 dir.nsyms += f.symbols;
                 dir.deg += file_deg[fi];
+                dir.code_deg += file_code_deg[fi];
                 if dir.parent == NONE {
                     break;
                 }
@@ -265,6 +286,7 @@ impl GraphView {
             file_ix,
             file_dir,
             file_deg,
+            file_code_deg,
             dirs,
             dir_ix,
             kinds,
@@ -356,36 +378,42 @@ impl GraphView {
             .unwrap_or("project");
         json!({"name":name,"generation":self.generation,"files":self.counts.0,"symbols":self.counts.1,"relationships":self.counts.2,"edge_kinds":self.kinds,"languages":langs,"overview_bytes":self.overview_bytes()})
     }
-    /// A practical first screen from memory only: the top of the module tree.
+    /// A practical first screen from memory only. Starts at the top of the module tree, then keeps
+    /// opening the folder with the most *code* relationships (documentation links excluded) until
+    /// the picture has enough nodes to show real structure, so code connections are visible at once.
     pub fn start(&self) -> Value {
+        const TARGET: usize = 90;
+        let code = |&(k, i): &Ref| {
+            if k == 'd' {
+                self.dirs[i as usize].code_deg
+            } else {
+                self.file_code_deg[i as usize]
+            }
+        };
         let root = &self.dirs[0];
         let mut shown: Vec<Ref> = root.subdirs.iter().map(|&d| ('d', d)).collect();
         shown.extend(root.files.iter().map(|&f| ('f', f)));
-        for _ in 0..4 {
-            if shown.len() >= 8 || !shown.iter().any(|(k, _)| *k == 'd') {
+        for _ in 0..40 {
+            if shown.len() >= TARGET {
                 break;
             }
-            let mut next = vec![];
-            for (k, i) in shown {
-                if k == 'd' {
-                    let dir = &self.dirs[i as usize];
-                    next.extend(dir.subdirs.iter().map(|&d| ('d', d)));
-                    next.extend(dir.files.iter().map(|&f| ('f', f)));
-                } else {
-                    next.push((k, i));
-                }
-            }
-            shown = next;
+            let Some(at) = shown
+                .iter()
+                .enumerate()
+                .filter(|(_, (k, i))| *k == 'd' && self.dirs[*i as usize].nfiles > 1)
+                .max_by_key(|(_, r)| (code(r), self.dirs[r.1 as usize].nfiles))
+                .map(|(at, _)| at)
+            else {
+                break;
+            };
+            let (_, d) = shown.swap_remove(at);
+            let dir = &self.dirs[d as usize];
+            shown.extend(dir.subdirs.iter().map(|&d| ('d', d)));
+            shown.extend(dir.files.iter().map(|&f| ('f', f)));
         }
         let total = shown.len();
-        shown.sort_by_key(|&(k, i)| {
-            std::cmp::Reverse(if k == 'd' {
-                self.dirs[i as usize].deg
-            } else {
-                self.file_deg[i as usize]
-            })
-        });
-        shown.truncate(60);
+        shown.sort_by_key(|r| std::cmp::Reverse(code(r)));
+        shown.truncate(140);
         json!({"nodes":shown.iter().map(|&(k,i)|if k=='d'{self.dir_node(i)}else{self.file_node(i)}).collect::<Vec<_>>(),"total":total})
     }
     pub fn children(&self, id: &str) -> Result<Value> {

@@ -1,0 +1,111 @@
+{
+  "id": "e84641c0-df51-409b-8bea-b42259ad74c8",
+  "session": "01a27057-b5d8-73a4-ae85-00686a5a6d58",
+  "project": "/Users/chris/projects/vcsoc/kortex",
+  "deliverAs": "followUp",
+  "createdAt": "2026-12-17T12:31:50.601Z",
+  "items": [
+    {
+      "comment": "these must show as color pills that I can toggle on/off",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.002552737881508079,
+          0.07086442786069652
+        ],
+        [
+          0.8574791479652902,
+          0.0988456156716418
+        ]
+      ],
+      "width": 1920,
+      "height": 1155,
+      "source": "Kortex  /  Graph explorer · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.002552737881508079,
+              0.07086442786069652
+            ],
+            [
+              0.8574791479652902,
+              0.0988456156716418
+            ]
+          ],
+          "comment": "these must show as color pills that I can toggle on/off"
+        }
+      ],
+      "file": "1.png"
+    },
+    {
+      "comment": "this must show in the topbar (app title bar)",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.0031815716636744464,
+          0.042879353233830846
+        ],
+        [
+          0.07318316128067026,
+          0.06885883084577114
+        ]
+      ],
+      "width": 1920,
+      "height": 1155,
+      "source": "Kortex  /  Graph explorer · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.0031815716636744464,
+              0.042879353233830846
+            ],
+            [
+              0.07318316128067026,
+              0.06885883084577114
+            ]
+          ],
+          "comment": "this must show in the topbar (app title bar)"
+        }
+      ],
+      "file": "2.png"
+    },
+    {
+      "comment": "this must move to a tab in the right panel",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.0725286131059246,
+          0.0412119092039801
+        ],
+        [
+          0.713331276181927,
+          0.06937189054726368
+        ]
+      ],
+      "width": 1920,
+      "height": 1155,
+      "source": "Kortex  /  Graph explorer · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.0725286131059246,
+              0.0412119092039801
+            ],
+            [
+              0.713331276181927,
+              0.06937189054726368
+            ]
+          ],
+          "comment": "this must move to a tab in the right panel"
+        }
+      ],
+      "file": "3.png"
+    }
+  ]
+}

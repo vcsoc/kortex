@@ -2,7 +2,7 @@
 
 ## 0.1.6 - Languages, documentation knowledge and drift
 
-- `kortex view` opens the desktop app on a lazy, memory-lean `GraphView`: a precomputed per-file overview (written at publish; added once to older indexes) plus bounded indexed SQL, instead of loading the whole snapshot (athena: 16 MB resident vs 1.6 GB; open about 10 ms, interactions mostly under 20 ms). When the app is missing or cannot start, the same explorer opens in the browser from a loopback-only, token-protected local server. The installer now ships `kortex-viewer` beside `kortex`.
+- `kortex view` opens the desktop app on a lazy, memory-lean `GraphView`: a precomputed per-file overview (written at publish; added once to older indexes) plus bounded indexed SQL, instead of loading the whole snapshot (athena: 16 MB resident vs 1.6 GB; open about 10 ms, interactions mostly under 20 ms). When the app is missing or cannot start, the same explorer opens in the browser from a loopback-only, token-protected local server. The installer now ships `kortex-viewer` beside `kortex`. The explorer has a 3D mode (cube button / `3`: spatial force layout, perspective, depth shading, rotate/pan/zoom/auto-spin), starts deep enough to show code structure, and shows code relationships by default with a **Docs links** toggle for documentation edges.
 
 - Index Kotlin, Swift, Scala, Lua, Bash, Dart, Zig and SQL (declarations, imports, calls, inheritance, named type uses, table reads/writes and foreign keys) and JSON/YAML/TOML structure without storing values.
 - Index documentation as data: Markdown, reStructuredText, AsciiDoc, plain text, HTML, DOCX/ODT/PPTX/XLSX/EPUB/RTF, PDF and legacy DOC through bounded in-process extraction with zip-bomb, page, size and encryption limits.
