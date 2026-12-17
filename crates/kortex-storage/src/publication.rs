@@ -47,6 +47,11 @@ const LOOKUP_INDEXES: &[(&str, &str)] = &[
         "idx_edges_target",
         "CREATE INDEX idx_edges_target ON edges(generation_id,target_id,kind)",
     ),
+    // Covers "all resolved edges of one kind" (explorer relationship filters) without reading edge rows.
+    (
+        "idx_edges_kind",
+        "CREATE INDEX idx_edges_kind ON edges(generation_id,kind,resolution,source_id,target_id)",
+    ),
 ];
 
 fn retire_children(
@@ -148,7 +153,7 @@ impl Store {
         // for every retired/inserted row. DDL is inside the same WAL transaction:
         // pinned readers keep the old schema, and rollback restores all indexes.
         for (name, _) in LOOKUP_INDEXES {
-            tx.execute_batch(&format!("DROP INDEX {name}"))
+            tx.execute_batch(&format!("DROP INDEX IF EXISTS {name}"))
                 .map_err(db_error)?;
         }
         timings.secondary_indexes_drop = start.elapsed();

@@ -22,6 +22,11 @@ The window title bar shows the project (`Kortex / Graph explorer · athena`). Th
 - With a node selected, clicking a line that leaves it moves the selection and the camera to the node at the other end. Hovering the line names the relationship and the target.
 - Right-click a folder, file or symbol for a radial menu whose actions fit the item (open folder / show symbols, details, neighbours, hide added neighbours, focus, copy name / location / path, collapse parent, hide). Click anywhere else or press Esc to close it.
 
+## Legend and relationship filters
+
+- The **?** button in the bottom-right corner of the graph opens the legend (icons, letters, colours) in a temporary pop-out. It closes when you click the button again, click the graph or the panel, or press Esc.
+- The relationship pills draw lines only for the chosen kinds. When the choice differs from the default, items that take part in a chosen relationship (folders: anything inside them) get a glowing ring in that kind's colour and the rest fade. The counts come from the real edges, including those inside a single file (most READS/WRITES), which have no line between two drawn items; the status bar says how many shown items take part. Indexes made before 0.1.6's `idx_edges_kind` index still work but the first lookup per kind is slower until reindexed.
+
 ## Zoom
 
 In the desktop app **Ctrl/Cmd +**, **Ctrl/Cmd −** and **Ctrl/Cmd 0** zoom the whole interface (50–300%, remembered between launches; the status bar shows `Interface N%` when it is not 100%). This is separate from the graph's own zoom (scroll wheel, shown as `Zoom N%`). In a browser the browser's native zoom is used.

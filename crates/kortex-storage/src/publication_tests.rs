@@ -114,6 +114,17 @@ fn assert_snapshot(store: &Store, expected: &Snapshot) {
             "edges",
             vec!["generation_id", "target_id", "kind"],
         ),
+        (
+            "idx_edges_kind",
+            "edges",
+            vec![
+                "generation_id",
+                "kind",
+                "resolution",
+                "source_id",
+                "target_id",
+            ],
+        ),
     ] {
         let mut stmt = store
             .conn

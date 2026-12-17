@@ -75,6 +75,8 @@ pub struct GraphView {
     /// Bounded edge rows per symbol (other end, kind, inferred, incoming) and resolved files,
     /// reused across refreshes so adding nodes only costs the new ones.
     link_cache: RefCell<LinkCache>,
+    /// Per relationship kind: how many resolved edges touch each file (inside the file or across files).
+    activity: RefCell<HashMap<String, Vec<u32>>>,
 }
 
 #[derive(Default)]
@@ -293,6 +295,7 @@ impl GraphView {
             kind_ix,
             file_edges,
             link_cache: RefCell::default(),
+            activity: RefCell::default(),
         })
     }
     pub fn generation(&self) -> &str {
@@ -996,6 +999,123 @@ impl GraphView {
         Ok(json!({"first":start + 1,"lines":lines}))
     }
     /// Relationships among the visible nodes, aggregated onto each endpoint's visible representative.
+    /// Edges of one kind touching each file. The overview projection only keeps edges that cross
+    /// files, but most READS/WRITES stay inside one file, so this reads the real edges (once per
+    /// kind, then cached).
+    fn kind_activity(&self, kind: &str) -> Result<()> {
+        if self.activity.borrow().contains_key(kind) {
+            return Ok(());
+        }
+        let mut per_file = vec![0u32; self.files.len()];
+        let mut stmt = self
+            .store
+            .conn
+            .prepare_cached(
+                "SELECT s.file_path,t.file_path,count(*) FROM edges e \
+                 JOIN nodes s ON s.generation_id=e.generation_id AND s.id=e.source_id \
+                 JOIN nodes t ON t.generation_id=e.generation_id AND t.id=e.target_id \
+                 WHERE e.generation_id=?1 AND e.kind=?2 AND e.resolution IN ('exact','inferred') \
+                 GROUP BY s.file_path,t.file_path",
+            )
+            .map_err(db_error)?;
+        let rows = stmt
+            .query_map(params![self.generation, kind], |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })
+            .map_err(db_error)?;
+        for row in rows {
+            let (a, b, n) = row.map_err(db_error)?;
+            let n = n.clamp(0, u32::MAX as i64) as u32;
+            let fa = a.as_deref().and_then(|p| self.file_ix.get(p)).copied();
+            let fb = b.as_deref().and_then(|p| self.file_ix.get(p)).copied();
+            if let Some(f) = fa {
+                per_file[f as usize] = per_file[f as usize].saturating_add(n);
+            }
+            if let (Some(f), true) = (fb, fa != fb) {
+                per_file[f as usize] = per_file[f as usize].saturating_add(n);
+            }
+        }
+        self.activity.borrow_mut().insert(kind.to_owned(), per_file);
+        Ok(())
+    }
+
+    /// For the shown nodes, how many relationships of the chosen kinds each one takes part in
+    /// (folders: everything inside them). Used to highlight what a relationship filter applies to.
+    pub fn activity(&self, ids: &[String], kinds: &[String]) -> Result<Value> {
+        let kinds: Vec<&String> = kinds
+            .iter()
+            .filter(|k| self.kind_ix.contains_key(k.as_str()))
+            .take(24)
+            .collect();
+        for k in &kinds {
+            self.kind_activity(k)?;
+        }
+        let act = self.activity.borrow();
+        let mut out = serde_json::Map::new();
+        for id in ids.iter().take(4000) {
+            let mut by: BTreeMap<String, u64> = BTreeMap::new();
+            match self.by_id(id) {
+                Some(('f', p)) => {
+                    if let Some(&f) = self.file_ix.get(p) {
+                        for k in &kinds {
+                            let n = act[k.as_str()][f as usize];
+                            if n > 0 {
+                                by.insert((*k).clone(), n as u64);
+                            }
+                        }
+                    }
+                }
+                Some(('d', p)) => {
+                    if let Some(d) = self.dir_of(p) {
+                        for f in 0..self.files.len() as u32 {
+                            if !self.in_dir(f, d) {
+                                continue;
+                            }
+                            for k in &kinds {
+                                let n = act[k.as_str()][f as usize];
+                                if n > 0 {
+                                    *by.entry((*k).clone()).or_default() += n as u64;
+                                }
+                            }
+                        }
+                    }
+                }
+                Some(('s', sid)) => {
+                    for k in &kinds {
+                        let mut n = 0i64;
+                        for (col, idx) in [
+                            ("source_id", "idx_edges_source"),
+                            ("target_id", "idx_edges_target"),
+                        ] {
+                            let sql = format!(
+                                "SELECT count(*) FROM edges INDEXED BY {idx} WHERE generation_id=?1 AND {col}=?2 AND kind=?3 AND resolution IN ('exact','inferred')"
+                            );
+                            let mut stmt =
+                                self.store.conn.prepare_cached(&sql).map_err(db_error)?;
+                            n += stmt
+                                .query_row(params![self.generation, sid, k.as_str()], |r| {
+                                    r.get::<_, i64>(0)
+                                })
+                                .map_err(db_error)?;
+                        }
+                        if n > 0 {
+                            by.insert((*k).clone(), n as u64);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if !by.is_empty() {
+                out.insert(id.clone(), json!(by));
+            }
+        }
+        Ok(json!({"counts": out}))
+    }
+
     pub fn links(&self, ids: &[String]) -> Result<Value> {
         let mut vs: HashSet<String> = HashSet::new();
         let (mut vf, mut vd): (HashSet<u32>, HashSet<u32>) = (HashSet::new(), HashSet::new());
@@ -1200,6 +1320,21 @@ pub fn route(
                 })
                 .unwrap_or_default();
             view.links(&ids)
+        }
+        ("POST", "/api/activity") => {
+            let v: Value = serde_json::from_slice(body)
+                .map_err(|e| Error::new("INVALID_INPUT", e.to_string(), 2))?;
+            let list = |key: &str| -> Vec<String> {
+                v[key]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|s| s.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            view.activity(&list("ids"), &list("kinds"))
         }
         _ => Err(Error::new("NOT_FOUND", "unknown endpoint", 3)),
     }

@@ -18,7 +18,7 @@
 <div id="filters" role="group" aria-label="Relationship kinds"><span class="k">Relationships</span><span id="kinds"></span></div>
 <div id="banner">The index changed since this view loaded. <button id="reload">Reload</button></div>
 <main>
-  <div id="stage"><canvas id="c"></canvas><div id="tip"></div><div id="busy">loading…</div><div id="picker"></div><svg id="radial" class="hidden" role="menu" aria-label="Actions"></svg></div>
+  <div id="stage"><canvas id="c"></canvas><div id="tip"></div><div id="busy">loading…</div><div id="picker"></div><div id="legendPop" class="hidden" role="dialog" aria-label="Legend"><div class="lhead">Legend: icons and colours</div><div id="legendBody"></div></div><button id="helpBtn" aria-label="Show legend" aria-expanded="false" title="Legend: what the icons and colours mean">?</button><svg id="radial" class="hidden" role="menu" aria-label="Actions"></svg></div>
   <aside id="panel">
     <div class="searchbar"><input id="q" type="search" placeholder="Search the whole graph (names, paths)" aria-label="Search the whole graph"></div>
     <div class="tabs" role="tablist" aria-label="Side panel">
@@ -29,7 +29,6 @@
     <div id="explore" class="pane hidden" role="tabpanel" aria-labelledby="tab-explore">
       <div class="meta" id="meta"></div>
       <div class="row"><button id="projects">Projects</button><button id="reset">Reset view</button><button id="fit">Fit</button></div>
-      <details id="legend"><summary>Legend: icons and colours</summary><div id="legendBody"></div></details>
       <div id="results"></div>
     </div>
   </aside>

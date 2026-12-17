@@ -119,3 +119,12 @@ button.on{background:#1f3b66;border-color:var(--acc)}
 #radial .hub circle{fill:#1a1e28}
 #radial .hub path{stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round}
 #stage.menu canvas{cursor:default}
+
+/* ---- legend pop-out (bottom-right of the graph) ---- */
+#helpBtn{position:absolute;right:14px;bottom:14px;z-index:30;width:34px;height:34px;border-radius:50%;padding:0;font-size:17px;font-weight:700;background:#161c28;color:var(--fg);border:1px solid var(--line);box-shadow:0 4px 14px #0009}
+#helpBtn:hover,#helpBtn[aria-expanded=true]{border-color:var(--acc);color:#fff;background:#1d2840}
+#legendPop{position:absolute;right:14px;bottom:56px;z-index:29;width:min(320px,calc(100% - 28px));max-height:calc(100% - 80px);overflow:auto;background:#0f131cf5;border:1px solid var(--line);border-radius:10px;padding:10px 14px 12px;box-shadow:0 10px 30px #000b;transform-origin:bottom right;animation:legendIn .16s ease-out}
+@keyframes legendIn{from{opacity:0;transform:translateY(10px) scale(.96)}to{opacity:1;transform:none}}
+#legendPop .lhead{font-weight:700;margin-bottom:6px}
+/* ---- relationship highlight ---- */
+#filterNote{color:var(--mute);font-size:12px;margin-left:8px;white-space:nowrap}

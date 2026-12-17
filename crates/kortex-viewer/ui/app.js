@@ -110,9 +110,9 @@ function scheduleLinks() { clearTimeout(linkTimer); linkTimer = setTimeout(refre
 async function refreshLinks() {
   const r = await api("/api/links", {}, {ids:[...nodes.keys()]});
   // Cross-fade old and new links instead of swapping them, so nothing pops.
-  prevEdges = edges; prevAt = performance.now(); edges = r.edges.filter(e => nodes.has(e.a) && nodes.has(e.b)); edgesAt = prevAt; draw(); note();
+  prevEdges = edges; prevAt = performance.now(); edges = r.edges.filter(e => nodes.has(e.a) && nodes.has(e.b)); edgesAt = prevAt; draw(); note(); if (filterActive()) refreshActivity();
 }
-function note() { const shown = edges.filter(e => enabledKinds(e).length).length; $("note").textContent = nodes.size + " nodes · " + shown + " links drawn (resolved only) of " + META.files + " files / " + META.symbols + " symbols"; }
+function note() { const shown = edges.filter(e => enabledKinds(e).length).length; $("note").textContent = nodes.size + " nodes · " + shown + " links drawn (resolved only) of " + META.files + " files / " + META.symbols + " symbols" + (act.on ? " · " + act.total + " of " + nodes.size + " shown items take part in the chosen relationships (many are inside a file, so they have no line)" : ""); }
 
 async function expand(id) {
   const nd = nodes.get(id); if (!nd) return;
@@ -261,6 +261,23 @@ function project() {
   }
   return {min, max};
 }
+// ---- relationship filter emphasis: items that take part in a chosen kind stand out, the rest fade ----
+const act = {on: false, counts: {}, top: {}, seq: 0, timer: 0, total: 0};
+const filterActive = () => !!META && enabled.size > 0 && META.edge_kinds.some(k => enabled.has(k) !== !DOC_KINDS.has(k));
+function filtersChanged() { refreshActivity(); draw(); note(); }
+function refreshActivity() {
+  clearTimeout(act.timer); const seq = ++act.seq;
+  if (!filterActive()) { act.on = false; act.counts = {}; act.top = {}; draw(); note(); return; }
+  act.timer = setTimeout(async () => {
+    const ids = [...nodes.entries()].filter(([, n]) => !n.ghost).map(([id]) => id);
+    try {
+      const r = await api("/api/activity", {}, {ids, kinds: [...enabled]}); if (seq !== act.seq) return;
+      act.counts = r.counts; act.top = {}; act.total = 0;
+      for (const [id, by] of Object.entries(r.counts)) { let best = null, tot = 0; for (const [k, n] of Object.entries(by)) { tot += n; if (!best || n > by[best]) best = k; } act.top[id] = [best, tot]; act.total++; }
+      act.on = true; draw(); note();
+    } catch (e) { flash(String(e.message || e)); }
+  }, 120);
+}
 function enabledKinds(e) { return e.kinds.filter(k => enabled.has(META.edge_kinds[k[0]])); }
 function paint() {
   const r = cv.getBoundingClientRect(); ctx.clearRect(0, 0, r.width, r.height);
@@ -294,10 +311,14 @@ function paint() {
   ctx.textAlign = "center";
   for (const [id, nd] of order) {
     const x = nd.px, y = nd.py; if (x < -40 || y < -40 || x > r.width + 40 || y > r.height + 40) continue;
-    const dim = sel && !nbr.has(id), rad = Math.max(3, nd.r * Math.min(1.5, Math.max(0.55, cam.k)) * nd.ps), st = nodeStyle(nd.d), b = born(nd);
+    const hl = act.on && act.top[id], dim = (sel && !nbr.has(id)) || (act.on && !hl && id !== sel && !matches.has(id)), rad = Math.max(3, nd.r * Math.min(1.5, Math.max(0.55, cam.k)) * nd.ps), st = nodeStyle(nd.d), b = born(nd);
     if (b < 1) animating = true;
     nd.pr = rad;
-    ctx.globalAlpha = (dim ? 0.15 : 1) * fade(nd) * b; ctx.fillStyle = st.color;
+    ctx.globalAlpha = (dim ? 0.12 : 1) * fade(nd) * b; ctx.fillStyle = st.color;
+    if (hl && !dim) { // halo in the colour of the chosen relationship this item has most of
+      ctx.save(); ctx.globalAlpha = 0.9 * fade(nd) * b; ctx.strokeStyle = ecol(hl[0]); ctx.lineWidth = 3; ctx.shadowColor = ecol(hl[0]); ctx.shadowBlur = 10;
+      ctx.beginPath(); ctx.arc(x, y, rad * (nd.d.t === "s" ? 1 : 1.45) + 4, 0, 6.283); ctx.stroke(); ctx.restore();
+    }
     const picked = id === sel || matches.has(id);
     if (nd.d.t === "s") {
       ctx.beginPath(); ctx.arc(x, y, rad, 0, 6.283); ctx.fill();
@@ -317,7 +338,7 @@ function paint() {
     }
     ctx.textAlign = "left";
     const lab = mode3d ? clamp01((fade(nd) - 0.35) / 0.25) : 1; // fades out with distance instead of popping
-    const wanted = !dim && (nd.d.t === "d" || id === sel || id === hover || matches.has(id) || nbr.has(id) || cam.k > 1.4 || nodes.size < 60);
+    const wanted = !dim && (nd.d.t === "d" || hl || id === sel || id === hover || matches.has(id) || nbr.has(id) || cam.k > 1.4 || nodes.size < 60);
     if (wanted && lab > 0.02) { ctx.globalAlpha = Math.max(0.5, fade(nd)) * lab * b; ctx.fillStyle = "#dfe5f1"; ctx.font = Math.round(11 * (mode3d ? Math.min(1.4, Math.max(0.8, nd.ps)) : 1)) + "px system-ui"; ctx.fillText(nd.d.name, x + rad * 1.25 + 3, y + 4); }
     ctx.textAlign = "center";
   }
@@ -344,7 +365,7 @@ async function select(id, keepTab) {
 }
 function side(detail) {
   const s = $("side"); s.replaceChildren();
-  if (!sel || !nodes.has(sel)) { s.append(el("div", "Start from the modules shown, double-click (or Expand) to open one, search to jump anywhere. Folder icons are folders, file icons are files and circles are symbols (the Legend in the Explore tab explains the icons, letters and colours).", "k")); return; }
+  if (!sel || !nodes.has(sel)) { s.append(el("div", "Start from the modules shown, double-click (or Expand) to open one, search to jump anywhere. Folder icons are folders, file icons are files and circles are symbols (the ? button at the bottom right of the graph explains the icons, letters and colours).", "k")); return; }
   if (!detail && detailFor.id === sel) detail = detailFor.d;
   const nd = nodes.get(sel), d = nd.d;
   s.append(el("h2", d.t === "s" ? d.qn || d.name : d.path || d.name));
@@ -594,7 +615,7 @@ $("mode3d").onclick = () => setMode3d(!mode3d);
 $("spin").onclick = () => { spin = !spin; $("spin").classList.toggle("on", spin); if (spin) requestAnimationFrame(spinLoop); };
 function setDocs(on) {
   for (const k of DOC_KINDS) setPill(k, on);
-  $("docs").classList.toggle("on", on); draw(); note();
+  $("docs").classList.toggle("on", on); filtersChanged();
 }
 $("docs").onclick = () => setDocs(![...DOC_KINDS].some(k => enabled.has(k)));
 function report(label, ms) { if (TAURI && window.__KORTEX_TIMING__) TAURI("timing", {label, ms}).catch(() => {}); }
@@ -608,7 +629,7 @@ setInterval(async () => {
 }, 15000);
 async function load(repo) {
   REPO = repo; $("picker").style.display = "none"; $("banner").style.display = "none";
-  nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); $("kinds").replaceChildren(); enabled = new Set(); $("results").replaceChildren();
+  nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); $("kinds").replaceChildren(); enabled = new Set(); act.on = false; act.counts = {}; act.top = {}; $("results").replaceChildren();
   try {
     const t0 = performance.now();
     // One round trip for the first screen: metadata, starter nodes and the links between them.
@@ -660,7 +681,7 @@ function buildKindControls() {
   $("kinds").replaceChildren(); pills.clear();
   for (const k of META.edge_kinds) {
     const p = el("button", k, "pill"); p.type = "button"; p.style.setProperty("--c", ecol(k)); p.title = "Show or hide " + k + " relationships";
-    p.onclick = () => { setPill(k, !enabled.has(k)); $("docs").classList.toggle("on", [...DOC_KINDS].some(x => enabled.has(x))); draw(); note(); };
+    p.onclick = () => { setPill(k, !enabled.has(k)); $("docs").classList.toggle("on", [...DOC_KINDS].some(x => enabled.has(x))); filtersChanged(); };
     pills.set(k, p); $("kinds").append(p); setPill(k, enabled.has(k));
   }
   $("docs").classList.toggle("on", [...DOC_KINDS].some(x => enabled.has(x)));
@@ -743,3 +764,10 @@ function openRadial(id, x, y) {
 window.addEventListener("mousedown", e => { if (!$("radial").contains(e.target)) closeRadial(); }, true);
 window.addEventListener("keydown", e => { if (e.key === "Escape") closeRadial(); });
 window.addEventListener("blur", closeRadial);
+
+// ---- legend pop-out: the ? button toggles it; any click elsewhere, Esc or the button again closes it ----
+function setLegend(open) { $("legendPop").classList.toggle("hidden", !open); $("helpBtn").setAttribute("aria-expanded", String(open)); }
+$("helpBtn").onclick = e => { e.stopPropagation(); setLegend($("legendPop").classList.contains("hidden")); };
+window.addEventListener("mousedown", e => { if (!$("legendPop").classList.contains("hidden") && !$("legendPop").contains(e.target) && e.target !== $("helpBtn")) setLegend(false); }, true);
+window.addEventListener("keydown", e => { if (e.key === "Escape") setLegend(false); });
+window.addEventListener("blur", () => setLegend(false));

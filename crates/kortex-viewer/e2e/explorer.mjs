@@ -48,6 +48,30 @@ try {
   await page.mouse.move(700, 62); await page.waitForTimeout(100);
   check("no tooltip over the filter pills", await page.evaluate(() => document.getElementById("tip").style.display !== "block"));
   await page.mouse.move(700, 400); await page.waitForTimeout(100);
+  // ---- legend pop-out ----
+  check("legend is no longer in the right panel", await page.evaluate(() => !document.getElementById("panel").contains(document.getElementById("legendBody"))));
+  const hb = await page.evaluate(() => { const b = document.getElementById("helpBtn").getBoundingClientRect(), s = document.getElementById("stage").getBoundingClientRect(); return {right: s.right - b.right, bottom: s.bottom - b.bottom, text: document.getElementById("helpBtn").textContent, hidden: document.getElementById("legendPop").classList.contains("hidden")}; });
+  check("? button sits in the bottom-right corner of the graph, legend closed", hb.text === "?" && hb.right < 30 && hb.bottom < 30 && hb.hidden, JSON.stringify(hb));
+  await page.click("#helpBtn"); await page.waitForTimeout(250);
+  check("clicking ? shows the legend pop-out", await page.evaluate(() => { const p = document.getElementById("legendPop"), s = document.getElementById("stage").getBoundingClientRect(), r = p.getBoundingClientRect(); return !p.classList.contains("hidden") && r.right <= s.right && r.top >= s.top && p.textContent.includes("Function"); }));
+  await page.click("#helpBtn"); await page.waitForTimeout(100);
+  check("the ? button closes it again", await page.evaluate(() => document.getElementById("legendPop").classList.contains("hidden")));
+  await page.click("#helpBtn"); await page.mouse.click(300, 300); await page.waitForTimeout(100);
+  check("clicking the graph closes it", await page.evaluate(() => document.getElementById("legendPop").classList.contains("hidden")));
+  await page.click("#helpBtn"); await page.mouse.click(1300, 400); await page.waitForTimeout(100);
+  check("clicking the panel closes it", await page.evaluate(() => document.getElementById("legendPop").classList.contains("hidden")));
+  await page.click("#helpBtn"); await page.keyboard.press("Escape"); await page.waitForTimeout(100);
+  check("Esc closes it", await page.evaluate(() => document.getElementById("legendPop").classList.contains("hidden")));
+  // ---- relationship filter highlights what it applies to and fades the rest ----
+  check("no fading while the default filter is on", await page.evaluate(() => !act.on));
+  const t0 = Date.now();
+  await page.evaluate(() => { for (const k of META.edge_kinds) setPill(k, k === "READS" || k === "WRITES"); filtersChanged(); });
+  await page.waitForFunction(() => act.on, null, {timeout: 60000});
+  const rel = await page.evaluate(() => { const live = [...nodes.entries()].filter(([, n]) => !n.ghost); return {n: live.length, hl: live.filter(([id]) => act.top[id]).length, kinds: [...new Set(Object.values(act.top).map(v => v[0]))]}; });
+  console.log("  READS+WRITES activity took " + (Date.now() - t0) + " ms", JSON.stringify(rel));
+  check("READS/WRITES highlights the items they involve and fades the others", rel.n > 3 && rel.hl > 0 && rel.hl < rel.n && rel.kinds.every(k => k === "READS" || k === "WRITES"), JSON.stringify(rel));
+  await page.evaluate(() => { for (const k of META.edge_kinds) setPill(k, !DOC_KINDS.has(k)); filtersChanged(); }); await page.waitForTimeout(400);
+  check("restoring the default filter removes the fading", await page.evaluate(() => !act.on));
   // ---- search: docked, filenames, reveal, details, clear ----
   const startCount = await page.evaluate(async () => (await api("/api/start")).nodes.length);
   const dock = await page.evaluate(() => { const q = document.getElementById("q").getBoundingClientRect(), t = document.querySelector("#panel .tabs").getBoundingClientRect(), p = document.getElementById("panel").getBoundingClientRect(); return {above: q.bottom <= t.top + 1, top: q.top - p.top < 20, vis: q.height > 10}; });

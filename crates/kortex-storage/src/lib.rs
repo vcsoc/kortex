@@ -428,6 +428,7 @@ CREATE INDEX IF NOT EXISTS idx_nodes_file ON nodes(generation_id,file_path);
 CREATE INDEX IF NOT EXISTS idx_nodes_qualified ON nodes(generation_id,qualified_name);
 CREATE INDEX IF NOT EXISTS idx_edges_source ON edges(generation_id,source_id,kind);
 CREATE INDEX IF NOT EXISTS idx_edges_target ON edges(generation_id,target_id,kind);
+CREATE INDEX IF NOT EXISTS idx_edges_kind ON edges(generation_id,kind,resolution,source_id,target_id);
 CREATE VIRTUAL TABLE IF NOT EXISTS symbol_fts USING fts5(symbol_id UNINDEXED,generation_id UNINDEXED,name,qualified_name,file_path,text);
 INSERT OR IGNORE INTO schema_migrations VALUES(1,datetime('now'));
 PRAGMA user_version=1;
