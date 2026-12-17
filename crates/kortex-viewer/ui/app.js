@@ -143,20 +143,20 @@ async function expand(id) {
   addNodes(r.nodes, at, id);
   // Children hang from a ghost entry so collapse can find them.
   const ghost = {d:nd.d, x:at.x, y:at.y, z:at.z, vx:0, vy:0, vz:0, parent, kids:new Set(r.nodes.map(c => c.id)), r:0, ghost:true};
-  nodes.set(id, ghost); ghost.hidden = true;
+  nodes.set(id, ghost); ghost.hidden = true; expandStack.push(id); updateUp();
   if (r.total > r.shown) flash(r.shown + " of " + r.total + " shown — use search to reach the rest");
   if (sel === id) sel = null; side();
   setFocus(id, r.nodes.map(c => c.id));
 }
 function collapse(id) {
-  clearFocus();
+  clearFocus(); expandStack = expandStack.filter(x => x !== id);
   const g = nodes.get(id); if (!g || !g.ghost) return;
   let x = 0, y = 0, z = 0, n = 0;
   for (const k of [...g.kids]) { const c = nodes.get(k); if (c) { x += c.x; y += c.y; z += c.z || 0; n++; } removeNode(k); }
   const info = replaced.get(id); replaced.delete(id); nodes.delete(id);
   const nd = {d:info.d, x:n ? x / n : g.x, y:n ? y / n : g.y, z:n ? z / n : g.z || 0, vx:0, vy:0, vz:0, parent:info.parent, kids:new Set(), r:radius(info.d)};
   nodes.set(id, nd); if (info.parent && nodes.has(info.parent)) nodes.get(info.parent).kids.add(id);
-  layoutHeat = Math.max(layoutHeat, 80); scheduleLinks(); select(id);
+  layoutHeat = Math.max(layoutHeat, 80); scheduleLinks(); select(id); updateUp();
 }
 async function showNeighbors(id) {
   const nd = nodes.get(id); if (!nd) return;
@@ -694,7 +694,7 @@ function infoBlock(info, d, withActions) {
 }
 // ---- wiring ----
 $("fit").onclick = () => fit(true);
-async function resetGraph() { glideId = null; clearFocus(); nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); closeRadial(); const st = await api("/api/start"); fitAfterLayout = true; addNodes(st.nodes, null, null); computeEntry(); side(); draw(); }
+async function resetGraph() { glideId = null; clearFocus(); expandStack = []; updateUp(); nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); closeRadial(); const st = await api("/api/start"); fitAfterLayout = true; addNodes(st.nodes, null, null); computeEntry(); side(); draw(); }
 $("reset").onclick = async () => { $("q").value = ""; searchSeq++; searchActive = false; openResult = null; $("results").replaceChildren(); await resetGraph(); };
 let drag = null;
 cv.oncontextmenu = e => e.preventDefault();
@@ -895,6 +895,27 @@ if (!TAURI) $("projects").style.display = "none";
   pickProject();
 })();
 
+// ---- up one level: undo the most recent opening (button, radial menu item, or Esc) ----
+let expandStack = [];
+const canGoUp = () => [...nodes.values()].some(n => n.ghost);
+function updateUp() { const b = $("upBtn"); if (b) b.classList.toggle("hidden", !canGoUp()); }
+// Collapse one opened folder/file back into its icon; if it sat inside another opened one, return to that level's focus.
+function collapseLevel(id) {
+  const parent = replaced.get(id) && replaced.get(id).parent; collapse(id);
+  const p = parent && nodes.get(parent);
+  if (p && p.ghost) setFocus(parent, [...p.kids]); else glideTo(id, 0.6);
+  updateUp(); return true;
+}
+function goUp() {
+  const ghost = id => { const n = id && nodes.get(id); return n && n.ghost ? n : null; };
+  if (focus.on && ghost(focus.root)) return collapseLevel(focus.root);
+  const s = sel && nodes.get(sel); if (s && ghost(s.parent)) return collapseLevel(s.parent);
+  while (expandStack.length) { const id = expandStack.pop(); if (ghost(id)) return collapseLevel(id); }
+  const any = [...nodes.entries()].find(([, n]) => n.ghost); if (any) return collapseLevel(any[0]);
+  if (sel) { select(null); return true; }
+  return false;
+}
+$("upBtn").onclick = e => { e.stopPropagation(); goUp(); };
 // ---- radial menu (right-click a node): actions depend on what the node is ----
 const GLYPH = {
   details: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
@@ -925,7 +946,7 @@ function radialItems(id) {
     items.push({g: "name", label: "Copy name", run: () => copyText(d.qn || d.name)});
     items.push({g: "pin", label: "Copy location", run: async () => copyText((await abs()) + ":" + d.line)});
   } else items.push({g: "copy", label: "Copy path", run: async () => copyText(await abs())});
-  if (par && par.ghost) items.push({g: "up", label: "Collapse parent", run: () => collapse(nd.parent)});
+  items.push({g: "up", label: "Up one level", off: !canGoUp(), run: () => { if (par && par.ghost) collapseLevel(nd.parent); else goUp(); }});
   items.push({g: "hide", label: "Hide", run: () => { if (!nd.kids.size) { nodes.delete(id); if (nd.parent && nodes.has(nd.parent)) nodes.get(nd.parent).kids.delete(id); if (sel === id) { sel = null; side(); } scheduleLinks(); draw(); } else flash("Collapse it first"); }});
   return items;
 }
@@ -941,11 +962,11 @@ function openRadial(id, x, y) {
   const ring = mk("g", {class: "ring"}), seg = Math.PI * 2 / n, gap = 0.05;
   items.forEach((it, i) => {
     const a0 = -Math.PI / 2 - seg / 2 + i * seg + gap, a1 = -Math.PI / 2 - seg / 2 + (i + 1) * seg - gap, [x0, y0] = pt(R1, a0), [x1, y1] = pt(R1, a1), [x2, y2] = pt(R0, a1), [x3, y3] = pt(R0, a0);
-    const g = mk("g", {class: "wedge", tabindex: 0, role: "menuitem", "aria-label": it.label});
+    const g = mk("g", {class: "wedge" + (it.off ? " off" : ""), tabindex: 0, role: "menuitem", "aria-label": it.label, "aria-disabled": it.off ? "true" : "false"});
     g.append(mk("path", {class: "shape", d: `M${x0} ${y0}A${R1} ${R1} 0 0 1 ${x1} ${y1}L${x2} ${y2}A${R0} ${R0} 0 0 0 ${x3} ${y3}Z`}));
     const mid = (a0 + a1) / 2, [gx, gy] = pt((R0 + R1) / 2 - 2, mid), gl = mk("g", {class: "glyph", transform: `translate(${gx - 11} ${gy - 17}) scale(.92)`}); gl.innerHTML = GLYPH[it.g]; g.append(gl);
     const tx = mk("text", {x: gx, y: +gy + 18}); tx.textContent = it.label; g.append(tx);
-    const fire = ev => { ev.stopPropagation(); closeRadial(); it.run(); };
+    const fire = ev => { ev.stopPropagation(); if (it.off) return; closeRadial(); it.run(); };
     g.onclick = fire; g.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") fire(ev); };
     ring.append(g);
   });
@@ -958,7 +979,14 @@ function openRadial(id, x, y) {
 }
 // Closes on any click elsewhere (graph, panel, toolbar, window) and on Escape.
 window.addEventListener("mousedown", e => { if (!$("radial").contains(e.target)) closeRadial(); }, true);
-window.addEventListener("keydown", e => { if (e.key === "Escape") { closeRadial(); if (document.activeElement !== $("q")) clearFocus(); } });
+// Esc closes whatever is open first (menu, legend, layers, tutorial, search text); with nothing open it goes up one level.
+window.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  const open = !$("radial").classList.contains("hidden") || !$("legendPop").classList.contains("hidden") || !$("layerPop").classList.contains("hidden")
+    || (typeof tour !== "undefined" && tour.active) || document.activeElement === $("q") || $("picker").style.display === "block";
+  closeRadial();
+  if (!open) { if (!goUp()) { clearFocus(); clearEntry(); } }
+}, true);
 window.addEventListener("blur", closeRadial);
 
 // ---- legend pop-out: the ? button toggles it; any click elsewhere, Esc or the button again closes it ----

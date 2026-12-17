@@ -171,6 +171,31 @@ try {
   await page.evaluate(() => select([...entry.set][0])); await page.waitForTimeout(200);
   check("selecting something ends the entry-point emphasis", await page.evaluate(() => !entry.on));
   await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1500); await page.evaluate(() => clearEntry());
+  // ---- up one level: button, radial menu item and Esc ----
+  await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1800); await page.evaluate(() => clearEntry());
+  check("no Up button while nothing is open", await page.evaluate(() => document.getElementById("upBtn").classList.contains("hidden")));
+  const d1 = await page.evaluate(() => [...nodes.entries()].find(([, n]) => n.d.t === "d" && !n.ghost && n.d.files > 3)?.[0]);
+  await page.evaluate(async id => { await expand(id); }, d1); await page.waitForTimeout(2200);
+  const d2 = await page.evaluate(() => [...nodes.entries()].find(([id, n]) => n.d.t === "d" && !n.ghost && n.parent && n.d.files > 1)?.[0]);
+  check("Up button appears once something is open", await page.evaluate(() => !document.getElementById("upBtn").classList.contains("hidden")));
+  if (d2) { await page.evaluate(async id => { await expand(id); }, d2); await page.waitForTimeout(2200); }
+  const depth = await page.evaluate(() => [...nodes.values()].filter(n => n.ghost).length);
+  await page.mouse.click(40, 600); await page.keyboard.press("Escape"); await page.waitForTimeout(1500);
+  const afterOne = await page.evaluate(() => [...nodes.values()].filter(n => n.ghost).length);
+  check("Esc goes up exactly one level", afterOne === depth - 1, depth + " -> " + afterOne);
+  await page.click("#upBtn"); await page.waitForTimeout(1500);
+  const afterTwo = await page.evaluate(() => [...nodes.values()].filter(n => n.ghost).length);
+  check("the Up button goes up another level", afterTwo === Math.max(0, depth - 2), depth + " -> " + afterTwo);
+  if (afterTwo === 0) check("back at the top the folder is a plain icon again and the button is gone", await page.evaluate(id => !!nodes.get(id) && !nodes.get(id).ghost && document.getElementById("upBtn").classList.contains("hidden"), d1));
+  // radial menu offers it too
+  await page.evaluate(async id => { await expand(id); }, d1); await page.waitForTimeout(2000);
+  const kid = await page.evaluate(() => { const n = [...nodes.entries()].find(([, x]) => !x.ghost && !x.wait && x.parent); project(); const r = cv.getBoundingClientRect(); return n ? {x: r.left + n[1].px, y: r.top + n[1].py} : null; });
+  if (kid) { await page.mouse.click(kid.x, kid.y, {button: "right"}); await page.waitForTimeout(250);
+    check("the radial menu has an Up one level option", await page.evaluate(() => [...document.querySelectorAll("#radial .wedge")].some(w => w.getAttribute("aria-label") === "Up one level")));
+    await page.keyboard.press("Escape"); await page.waitForTimeout(150);
+    check("Esc closes the radial menu first without going up", await page.evaluate(() => document.getElementById("radial").classList.contains("hidden") && [...nodes.values()].some(n => n.ghost)));
+  }
+  await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1500); await page.evaluate(() => clearEntry());
   // ---- search: docked, filenames, reveal, details, clear ----
   const startCount = await page.evaluate(async () => (await api("/api/start")).nodes.length);
   const dock = await page.evaluate(() => { const q = document.getElementById("q").getBoundingClientRect(), t = document.querySelector("#panel .tabs").getBoundingClientRect(), p = document.getElementById("panel").getBoundingClientRect(); return {above: q.bottom <= t.top + 1, top: q.top - p.top < 20, vis: q.height > 10}; });

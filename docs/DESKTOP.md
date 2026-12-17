@@ -29,6 +29,10 @@ The window title bar shows the project (`Kortex / Graph explorer · athena`). Th
 - Items from the same top-level folder share a soft coloured background, and the layout keeps them together and spaced apart. Switch it off with *Group areas* in the layer picker.
 - Double-clicking an item opens it and centres it (or its contents) in the view with its nearest connected items around it.
 
+## Going back up
+
+**Esc**, the **Up one level** button (top-right of the graph, shown once something is open) and the **Up one level** item of the right-click menu each collapse the most recently opened folder or file back into its icon; if it sat inside another opened one you return to that level's focus. Esc first closes anything open (radial menu, legend, layers, tutorial, search text). With nothing left to close it clears a selection.
+
 ## Layers, focus and flow
 
 - The **layer button** (bottom-left of the graph) slides up three layers: **1 Code**, **2 Documentation** and **3 External**. Untick a layer to hide it. External draws dotted lines to named outside things (packages, built-ins, test-framework globals) that your code reaches outside the repository, up to the 40 busiest. The panel closes on the button, a click anywhere else, or Esc.

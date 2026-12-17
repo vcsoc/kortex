@@ -1,0 +1,43 @@
+{
+  "id": "366db0f5-472b-4916-901d-7b307a38df9e",
+  "session": "01a27057-b5d8-73a4-ae85-00686a5a6d58",
+  "project": "/Users/chris/projects/vcsoc/kortex",
+  "deliverAs": "followUp",
+  "createdAt": "2026-12-17T18:03:29.704Z",
+  "items": [
+    {
+      "comment": "can you add an option to go back up one level, and also allow me to use ESC key to go back/up one level from the current level.",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.35025069962686567,
+          0.2601744186046512
+        ],
+        [
+          0.6127215485074626,
+          0.6047056686046511
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · athena · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.35025069962686567,
+              0.2601744186046512
+            ],
+            [
+              0.6127215485074626,
+              0.6047056686046511
+            ]
+          ],
+          "comment": "can you add an option to go back up one level, and also allow me to use ESC key to go back/up one level from the current level."
+        }
+      ],
+      "file": "1.png"
+    }
+  ]
+}
