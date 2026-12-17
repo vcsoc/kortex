@@ -7,7 +7,7 @@ use kortex_search::{
 use serde_json::Value;
 use std::{path::PathBuf, time::Instant};
 
-fn artifact(dir: &PathBuf, name: &str) -> Artifact {
+fn artifact(dir: &std::path::Path, name: &str) -> Artifact {
     let path = dir.join(name);
     Artifact {
         blake3: blake3::hash(&std::fs::read(&path).unwrap())
