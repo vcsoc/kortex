@@ -1,0 +1,145 @@
+{
+  "id": "283b3a7f-e3b7-4e80-9386-d07268bc3f8e",
+  "session": "01a27057-b5d8-73a4-ae85-00686a5a6d58",
+  "project": "/Users/chris/projects/vcsoc/kortex",
+  "deliverAs": "followUp",
+  "createdAt": "2026-12-17T14:29:41.760Z",
+  "items": [
+    {
+      "comment": "this should be docked to the top of the right panel (always visible)",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.7384853078358209,
+          0.24025708575581395
+        ],
+        [
+          0.9926830690298507,
+          0.2806731468023256
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · athena · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.7384853078358209,
+              0.24025708575581395
+            ],
+            [
+              0.9926830690298507,
+              0.2806731468023256
+            ]
+          ],
+          "comment": "this should be docked to the top of the right panel (always visible)"
+        }
+      ],
+      "file": "1.png"
+    },
+    {
+      "comment": "when I click an item in the search results it must always show its node in the graph",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.0052763526119402986,
+          0.1349155159883721
+        ],
+        [
+          0.9927384561567164,
+          0.9872410973837209
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · athena · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.0052763526119402986,
+              0.1349155159883721
+            ],
+            [
+              0.9927384561567164,
+              0.9872410973837209
+            ]
+          ],
+          "comment": "when I click an item in the search results it must always show its node in the graph"
+        }
+      ],
+      "file": "2.png"
+    },
+    {
+      "comment": "search results must always show filenames, and if I click on it then update/move the graph so the selected item is visible, and in the right panel expand a panel below the selected item with its path (and a copy icon overlay next to it so I can easily copy the path to my clipboard), and show it's connection counts by type and show its type (yaml, typescript, javascript, etc), its filesize, its last modified datetime, etc.",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.7327775186567164,
+          0.32878815406976747
+        ],
+        [
+          0.9962803171641791,
+          0.9726880450581395
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · athena · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.7327775186567164,
+              0.32878815406976747
+            ],
+            [
+              0.9962803171641791,
+              0.9726880450581395
+            ]
+          ],
+          "comment": "search results must always show filenames, and if I click on it then update/move the graph so the selected item is visible, and in the right panel expand a panel below the selected item with its path (and a copy icon overlay next to it so I can easily copy the path to my clipboard), and show it's connection counts by type and show its type (yaml, typescript, javascript, etc), its filesize, its last modified datetime, etc."
+        }
+      ],
+      "file": "3.png"
+    },
+    {
+      "comment": "when I clear the search then the graph should reset to all items and stop only highlighting the last searched item.",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.7352845149253732,
+          0.23176326308139536
+        ],
+        [
+          0.9958051539179105,
+          0.2870094476744186
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · athena · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.7352845149253732,
+              0.23176326308139536
+            ],
+            [
+              0.9958051539179105,
+              0.2870094476744186
+            ]
+          ],
+          "comment": "when I clear the search then the graph should reset to all items and stop only highlighting the last searched item."
+        }
+      ],
+      "file": "4.png"
+    }
+  ]
+}

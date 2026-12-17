@@ -37,3 +37,7 @@ kortex-indexer.workspace = true
 
 [lints]
 workspace = true
+
+[[example]]
+name = "model_bench"
+required-features = ["local-embeddings"]
