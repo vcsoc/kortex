@@ -35,6 +35,19 @@ try {
     check("links never blink out while expanding", fr.every(f => f.strokes >= 0.4 * med));
   }
   check("a burst of draw() calls paints once", await page.evaluate(async () => { window.__frames.length = 0; for (let i = 0; i < 50; i++) { cam.x += 1; draw(); } await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return window.__frames.length === 1; }));
+  // Tooltips: readable width, inside the graph, flipped at edges, never shown over chrome.
+  await page.evaluate(() => { fit(); paint(); }); await page.waitForTimeout(300);
+  const probe = async (pick) => {
+    const pos = await page.evaluate(pick); if (!pos) return null;
+    await page.mouse.move(pos.x - 40, pos.y); await page.mouse.move(pos.x, pos.y); await page.waitForTimeout(120);
+    return page.evaluate(() => { const t = document.getElementById("tip"), r = t.getBoundingClientRect(), s = document.getElementById("stage").getBoundingClientRect(); return {shown: t.style.display === "block", w: r.width, h: r.height, inside: r.left >= s.left - 1 && r.top >= s.top - 1 && r.right <= s.right + 1 && r.bottom <= s.bottom + 1, text: t.textContent}; });
+  };
+  const rightmost = () => { let best = null; for (const [id, n] of nodes) { if (n.ghost) continue; const r = cv.getBoundingClientRect(); if (!best || n.px > best.px) best = {px: n.px, py: n.py, x: r.left + n.px, y: r.top + n.py}; } return best; };
+  const edge = await probe(rightmost);
+  check("tooltip is readable at the right edge of the graph", !!edge && edge.shown && edge.inside && edge.w > 60 && edge.h < 90, JSON.stringify(edge));
+  await page.mouse.move(700, 62); await page.waitForTimeout(100);
+  check("no tooltip over the filter pills", await page.evaluate(() => document.getElementById("tip").style.display !== "block"));
+  await page.mouse.move(700, 400); await page.waitForTimeout(100);
   // Tutorial: every step highlights its target, and ending restores the real view.
   const before = await page.evaluate(() => JSON.stringify({n: nodes.size, name: META.name, m: mode3d, e: [...enabled].sort()}));
   await page.click("#menuBtn"); await page.click("#menu >> text=Tutorial"); await page.waitForSelector("#tour:not(.hidden)");

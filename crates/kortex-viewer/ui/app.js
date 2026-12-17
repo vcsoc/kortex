@@ -370,6 +370,7 @@ $("fit").onclick = () => fit(true);
 $("reset").onclick = async () => { nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); const st = await api("/api/start"); addNodes(st.nodes, null, null); setTimeout(() => fit(true), 700); side(); };
 let drag = null;
 cv.oncontextmenu = e => e.preventDefault();
+cv.onmouseleave = () => { $("tip").style.display = "none"; if (hover) { hover = null; draw(); } };
 cv.onmousedown = e => {
   const pan = !mode3d || e.shiftKey || e.button === 1 || e.button === 2;
   drag = {x:e.clientX, y:e.clientY, cx:cam.x, cy:cam.y, yaw:rot.yaw, pitch:rot.pitch, pan, moved:false}; cv.classList.add("drag");
@@ -384,9 +385,21 @@ window.onmousemove = e => {
     else { rot.yaw = drag.yaw + dx * 0.008; rot.pitch = Math.max(-1.5, Math.min(1.5, drag.pitch + dy * 0.008)); }
     draw(); return;
   }
-  const h = pick(e.clientX - r.left, e.clientY - r.top), tip = $("tip");
+  // Tooltips belong to the canvas only: not to the filter pills, menus, dialogs or panels.
+  const tip = $("tip"), over = e.target === cv;
+  const h = over ? pick(e.clientX - r.left, e.clientY - r.top) : null;
   if (h !== hover) { hover = h; draw(); }
-  if (h) { const d = nodes.get(h).d; tip.style.display = "block"; tip.style.left = (e.clientX - r.left + 12) + "px"; tip.style.top = (e.clientY - r.top + 12) + "px"; tip.textContent = d.t === "s" ? d.kind + " " + (d.qn || d.name) : d.path || d.name; } else tip.style.display = "none";
+  if (h) {
+    const d = nodes.get(h).d;
+    tip.textContent = d.t === "s" ? d.kind + " " + (d.qn || d.name) : d.path || d.name;
+    tip.style.display = "block";
+    // Measure first, then keep the whole tooltip inside the graph (flip at the right/bottom edge).
+    const cx = e.clientX - r.left, cy = e.clientY - r.top, w = tip.offsetWidth, ht = tip.offsetHeight, m = 8;
+    let x = cx + 14, y = cy + 16;
+    if (x + w > r.width - m) x = cx - w - 14;
+    if (y + ht > r.height - m) y = cy - ht - 12;
+    tip.style.left = Math.max(m, x) + "px"; tip.style.top = Math.max(m, y) + "px";
+  } else tip.style.display = "none";
 };
 cv.addEventListener("wheel", e => {
   e.preventDefault(); const r = cv.getBoundingClientRect(), f = Math.exp(-e.deltaY * 0.0015);
@@ -394,6 +407,29 @@ cv.addEventListener("wheel", e => {
   const px = e.clientX - r.left - r.width / 2, py = e.clientY - r.top - r.height / 2; cam.x = px - (px - cam.x) * f; cam.y = py - (py - cam.y) * f; cam.k = Math.max(0.02, Math.min(30, cam.k * f)); draw();
 }, {passive:false});
 window.onresize = resize;
+// ---- whole-application zoom: Ctrl/Cmd + = zoom in, - zoom out, 0 reset (like a browser) ----
+const UI_ZOOM = {min: 0.5, max: 3, step: 1.1, level: 1};
+try { const saved = parseFloat(localStorage.getItem("kortex.uiZoom")); if (saved >= UI_ZOOM.min && saved <= UI_ZOOM.max) UI_ZOOM.level = saved; } catch (e) {}
+function setUiZoom(level, announce) {
+  UI_ZOOM.level = Math.round(Math.max(UI_ZOOM.min, Math.min(UI_ZOOM.max, level)) * 100) / 100;
+  if (TAURI) TAURI("set_zoom", {factor: UI_ZOOM.level}).catch(() => {});
+  try { localStorage.setItem("kortex.uiZoom", String(UI_ZOOM.level)); } catch (e) {}
+  $("uizoom").textContent = UI_ZOOM.level === 1 ? "" : "Interface " + Math.round(UI_ZOOM.level * 100) + "%";
+  if (announce) flash("Interface zoom " + Math.round(UI_ZOOM.level * 100) + "%  (Ctrl/Cmd + and − to change, 0 to reset)");
+  setTimeout(resize, 60); // the canvas re-measures after the webview rescales
+}
+if (UI_ZOOM.level !== 1) setUiZoom(UI_ZOOM.level, false);
+window.addEventListener("keydown", e => {
+  // Browsers already zoom natively; only the desktop webview needs this.
+  if (!TAURI || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = e.key;
+  if (k === "+" || k === "=") setUiZoom(UI_ZOOM.level * UI_ZOOM.step, true);
+  else if (k === "-" || k === "_") setUiZoom(UI_ZOOM.level / UI_ZOOM.step, true);
+  else if (k === "0") setUiZoom(1, true);
+  else return;
+  e.preventDefault();
+}, true);
+// Trackpad pinch / Ctrl+wheel over chrome (not the graph) also zooms the interface.
 window.onkeydown = e => { if (e.key === "Escape") select(null); else if (e.key === "/" && document.activeElement !== $("q")) { e.preventDefault(); showTab("explore"); $("q").focus(); } else if (e.key === "3" && document.activeElement !== $("q")) setMode3d(!mode3d); };
 
 // ---- 3D toggle, auto-rotate, documentation links ----
@@ -449,6 +485,11 @@ async function load(repo) {
     const took = Math.round(performance.now());
     $("meta").textContent += " · first view " + took + " ms";
     report("first view since page start", took);
+    if (TAURI && window.__KORTEX_TIMING__) {
+      // Diagnostic self-check: the native zoom really rescales the page, and resets.
+      const w0 = innerWidth; setUiZoom(1.25, false);
+      setTimeout(() => { report("zoom self-check: innerWidth " + w0 + " -> " + innerWidth + " at 125%", innerWidth); setUiZoom(1, false); }, 500);
+    }
     requestAnimationFrame(() => requestAnimationFrame(() => report("first paint after load start", performance.now() - t0)));
   } catch (e) { showTab("details"); $("side").textContent = "Cannot load graph: " + (e.message || e); }
 }

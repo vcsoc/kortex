@@ -27,6 +27,12 @@ fn timing(label: String, ms: f64) {
 
 /// The window is created hidden so WebKit's one-time canvas start-up happens off-screen; the page
 /// asks for it once the first frame is drawn.
+/// Whole-application zoom (Ctrl/Cmd + and −). WebKit has no built-in shortcut for it.
+#[tauri::command]
+fn set_zoom(window: tauri::WebviewWindow, factor: f64) {
+    let _ = window.set_zoom(factor.clamp(0.5, 3.0));
+}
+
 /// The page owns the project name; it shows up in the native title bar.
 #[tauri::command]
 fn set_title(window: tauri::WebviewWindow, title: String) {
@@ -156,7 +162,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![projects, api, timing, show_window, set_title])
+        .invoke_handler(tauri::generate_handler![projects, api, timing, show_window, set_title, set_zoom])
         .run(tauri::generate_context!())
         .expect("Kortex desktop startup failed");
 }

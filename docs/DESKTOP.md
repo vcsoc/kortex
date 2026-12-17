@@ -16,6 +16,10 @@ If the desktop app is not installed or cannot start (no WebKitGTK/WebView2, no d
 
 The window title bar shows the project (`Kortex / Graph explorer · athena`). The top bar holds the ☰ menu, the 3D and auto-rotate buttons and the Docs links toggle; the relationship pills sit in the row below. The right-hand panel has two tabs: **Details** (the selected node) and **Explore** (index summary, search box and results, Projects, Reset view and Fit). Selecting a node switches to Details; searching switches to Explore.
 
+## Zoom
+
+In the desktop app **Ctrl/Cmd +**, **Ctrl/Cmd −** and **Ctrl/Cmd 0** zoom the whole interface (50–300%, remembered between launches; the status bar shows `Interface N%` when it is not 100%). This is separate from the graph's own zoom (scroll wheel, shown as `Zoom N%`). In a browser the browser's native zoom is used.
+
 ## Menu and tutorial
 
 The ☰ button at the left of the top bar opens the application menu: **Tutorial**, Projects (desktop app), Reload index, Reset view, Fit to screen, the 2D/3D switch, the docs-links toggle and a keyboard-shortcut list (arrow keys and Esc work inside the menu). **Tutorial** is a 14-step guided tour on a small built-in demo project (`demo-shop`: a few TypeScript files, documents, a requirement and a package manifest). It never touches your index: a demo graph answers the same protocol in memory, each step highlights the part of the window it explains (menu, header summary, canvas, side panel, relationship filters, docs toggle, search, 3D, fit/reset) and performs the action it describes (open a folder, show a file's symbols, select a symbol, show neighbours, turn on docs links, search, switch to 3D). Every step has **Previous**, **Next** and **End** buttons (also ←, → and Esc); the rest of the app is inert while the tour runs, and ending it restores your own graph, selection, filters, camera and 2D/3D mode exactly.
