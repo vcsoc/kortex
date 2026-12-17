@@ -20,6 +20,13 @@ fn human_reports_and_machine_contract() {
     let next = run(&["--verify"]);
     assert!(next.contains("Verified") && next.contains("1 reused"));
     assert!(run(&["--dry-run"]).contains("not saved"));
+    // The summary ends like a finished job: success line, totals and what changed since last time.
+    assert!(
+        next.contains("Repository indexed successfully") && next.contains("1 files |"),
+        "{next}"
+    );
+    assert!(next.contains("none; all 1 files reused"), "{next}");
+    assert!(first.contains("Repository indexed successfully"), "{first}");
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&run(&["--json"])).unwrap()["files"],
         1

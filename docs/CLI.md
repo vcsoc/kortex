@@ -41,3 +41,8 @@ Exit codes: 0 success; 2 usage/config; 3 missing repo/index/symbol; 4 ambiguity;
 ## Search by meaning
 
 `kortex query <text>` returns the ranked `items` plus `data.layers`: `determined` (words, stems, concepts, doc comments and linked documents, each with `why`), `meaning` (embedded-model hits with `similarity`) and `notes` (for example when the meaning index has not been built). Layers are first-page only. `--no-meaning` returns names and paths only. `kortex index` builds the meaning index (`--no-meaning` skips it); `kortex view` builds it once for older indexes. JSON of `kortex index --json` has a `meaning` object (cards, vectors, embedded_now, seconds).
+
+
+## Progress while indexing
+
+`kortex index` shows what it is doing on stderr: a header with the version and project, then a progress bar with the current phase and counts (scanning files, parsing N files with the worker count, resolving calls/imports/references, checking nothing changed, saving symbols and relationships, building the word and concept index, embedding symbols with the bundled model). In a terminal the bar redraws on one line with a spinner and elapsed time; when stderr is piped or redirected it prints one plain line per phase (`[ 50%] Resolving ...`). The summary on stdout ends with `Repository indexed successfully (N s)`, the file, symbol, relationship and meaning-vector totals, and what changed since the previous index (`N changed, N added, N deleted; N unchanged files reused`). `--json` stays silent and unchanged apart from the `meaning` object. Library users get the same phases from `kortex_indexer::index_at_root_with_progress`.

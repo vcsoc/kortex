@@ -4,6 +4,7 @@ mod http;
 mod indexing;
 mod init;
 mod output;
+mod progress;
 mod setup;
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use http::serve_http;
@@ -416,7 +417,10 @@ fn run(cli: Cli) -> Result<()> {
                 && !kortex_analysis::meaning::meaning_complete(&effective, &config).unwrap_or(true)
             {
                 eprintln!("Building the search-by-meaning index for this project (one time)...");
-                if let Err(error) = indexing::ensure_meaning(&effective, &config, true) {
+                let bar = progress::Progress::new(true, true);
+                let built = indexing::ensure_meaning(&effective, &config, Some(&bar));
+                bar.finish();
+                if let Err(error) = built {
                     eprintln!("Meaning index not built: {error}");
                 }
             }

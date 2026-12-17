@@ -22,8 +22,24 @@ pub struct Options {
     /// not fit. The default excludes them deterministically and reports a partial index.
     pub strict_limits: bool,
 }
+/// What the indexer is doing, for a progress display. `done`/`total` count the unit named in `detail`.
+#[derive(Debug, Clone)]
+pub enum Event {
+    /// A new phase starts (`discover`, `parse`, `resolve`, `verify`, `save`).
+    Phase { phase: &'static str, detail: String },
+    /// Progress inside a phase.
+    Step {
+        phase: &'static str,
+        done: usize,
+        total: usize,
+    },
+}
 pub struct Report {
     pub snapshot: Snapshot,
+    /// Files new since the previous index, changed since it, and no longer present.
+    pub added: usize,
+    pub changed: usize,
+    pub deleted: usize,
     pub parsed: usize,
     pub reused: usize,
     pub committed: bool,
@@ -125,8 +141,17 @@ pub fn index(path: &Path, config: &Config, options: &Options) -> Result<Report> 
 }
 /// Index an already selected effective root. Does not expand to a Git ancestor or relocate twice.
 pub fn index_at_root(path: &Path, config: &Config, options: &Options) -> Result<Report> {
+    index_at_root_with_progress(path, config, options, &|_| {})
+}
+/// As [`index_at_root`], reporting what it is doing so a caller can show progress.
+pub fn index_at_root_with_progress(
+    path: &Path,
+    config: &Config,
+    options: &Options,
+    progress: &(dyn Fn(Event) + Sync),
+) -> Result<Report> {
     let control = kortex_core::RequestControl::new(std::time::Duration::from_secs(24 * 60 * 60))?;
-    index_selected(path, config, options, None, &control)
+    index_selected(path, config, options, None, &control, progress)
 }
 
 /// Index using policy authority explicitly supplied by the SDK caller.
@@ -139,7 +164,7 @@ pub fn index_at_root_authorized(
     inputs: &kortex_repo::PolicyInputs,
     control: &kortex_core::RequestControl,
 ) -> Result<Report> {
-    index_selected(path, config, options, Some(inputs), control)
+    index_selected(path, config, options, Some(inputs), control, &|_| {})
 }
 fn index_selected(
     path: &Path,
@@ -147,6 +172,7 @@ fn index_selected(
     options: &Options,
     inputs: Option<&kortex_repo::PolicyInputs>,
     control: &kortex_core::RequestControl,
+    progress: &(dyn Fn(Event) + Sync),
 ) -> Result<Report> {
     config.validate()?;
     let root = path.canonicalize()?;
@@ -168,7 +194,16 @@ fn index_selected(
                 .map(|inventory| (inventory, None)),
         }
     };
+    progress(Event::Phase {
+        phase: "discover",
+        detail: "Scanning files".into(),
+    });
     let (inventory, policy) = discover()?;
+    progress(Event::Step {
+        phase: "discover",
+        done: inventory.files.len(),
+        total: inventory.files.len(),
+    });
     let directory = Store::directory_for(&root, &config.index.storage)?;
     let mut store = if !options.dry_run || directory.join("index.db").exists() {
         Some(Store::open_with_storage(
@@ -190,6 +225,27 @@ fn index_selected(
         )
     };
     let old = store.as_ref().and_then(|s| s.load().ok());
+    // What changed since the previous index (by content hash), for the summary.
+    let (mut added, mut changed, mut deleted) = (0usize, 0usize, 0usize);
+    if let Some(o) = &old {
+        let before: std::collections::BTreeMap<&str, &str> = o
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.content_hash.as_str()))
+            .collect();
+        let now: std::collections::BTreeSet<&str> =
+            inventory.files.iter().map(|f| f.path.as_str()).collect();
+        for f in &inventory.files {
+            match before.get(f.path.as_str()) {
+                None => added += 1,
+                Some(h) if *h != f.content_hash => changed += 1,
+                _ => {}
+            }
+        }
+        deleted = before.keys().filter(|p| !now.contains(**p)).count();
+    } else {
+        added = inventory.files.len();
+    }
     let config_hash = config.fingerprint()?;
     let repo_id = id(&["repository", &public_path(&root)]);
     let cached: std::collections::BTreeMap<_, _> = old
@@ -241,6 +297,11 @@ fn index_selected(
     let mut slots: Vec<Option<ParsedFile>> = vec![None; inventory.files.len()];
     let mut admitted_bytes = vec![0usize; inventory.files.len()];
     let (mut parsed, mut reused, mut skipped) = (0usize, 0usize, 0usize);
+    let total_files = inventory.files.len();
+    progress(Event::Phase {
+        phase: "parse",
+        detail: format!("Parsing {total_files} files ({workers} workers)"),
+    });
     for batch in order.chunks(workers * 8) {
         let results: Vec<Result<Work>> = pool.install(|| {
             batch
@@ -310,7 +371,17 @@ fn index_selected(
                 Err(error) => return Err(error),
             }
         }
+        progress(Event::Step {
+            phase: "parse",
+            done: parsed + reused,
+            total: total_files,
+        });
     }
+    progress(Event::Step {
+        phase: "parse",
+        done: total_files,
+        total: total_files,
+    });
     let files = slots
         .into_iter()
         .map(|f| f.ok_or_else(|| Error::new("INTERNAL_STATE", "unadmitted file slot", 1)))
@@ -392,6 +463,10 @@ fn index_selected(
         max_imports: limits.max_imports,
         max_fact_bytes: limits.max_parsed_bytes,
     };
+    progress(Event::Phase {
+        phase: "resolve",
+        detail: "Resolving calls, imports and references".into(),
+    });
     let mut attempts = 0;
     snapshot.edges = loop {
         match kortex_languages::resolve_bounded_with_context(
@@ -439,6 +514,13 @@ fn index_selected(
             snapshot.files.len()
         ));
     }
+    progress(Event::Phase {
+        phase: "verify",
+        detail: format!(
+            "Checking nothing changed during indexing ({} relationships)",
+            snapshot.edges.len()
+        ),
+    });
     // Re-evaluate selected policy and the full inventory even without --verify:
     // source-only checks cannot detect newly included or excluded paths.
     let (fresh, fresh_policy) = discover()?;
@@ -467,6 +549,14 @@ fn index_selected(
         ));
     }
     if let (Some(store), Some(lock)) = (&mut store, &lock) {
+        progress(Event::Phase {
+            phase: "save",
+            detail: format!(
+                "Saving {} symbols and {} relationships",
+                snapshot.symbols().count(),
+                snapshot.edges.len()
+            ),
+        });
         store.commit(&snapshot, lock)?;
         if let Some(origin) = &config.origin {
             kortex_storage::registry::Registry::open()?.register_with_selection(
@@ -481,6 +571,9 @@ fn index_selected(
     }
     Ok(Report {
         snapshot,
+        added,
+        changed,
+        deleted,
         parsed,
         reused,
         committed: !options.dry_run,

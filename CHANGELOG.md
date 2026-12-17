@@ -3,6 +3,7 @@
 ## 0.1.6 - Languages, documentation knowledge and drift
 
 - Search by meaning: Determined layer (identifier splitting, stemming, concept lexicon, doc comments, linked documents) plus Meaning layer from an embedded MiniLM-L6 model run in-process; `query` returns `data.layers`; `kortex index` builds the index; explorer groups results by layer. Explorer: group-area backgrounds and spread layout, entry-point highlighting on first load, double-click centres the item with its connections.
+- `kortex index` shows live progress: version header, a phase-by-phase progress bar with counts (parse, resolve, save, word index, embeddings), plain phase lines when piped, a changed/added/deleted summary and a clear success line with totals.
 - Explorer: relationships pop-out with explanations (replaces the top bar), camera button saving `kortex-<project>-YYMMDD-HHmm.png`, home button for the entry points (Esc always ends there), link-based groups each with their own calm green/purple colour, tooltips on every control, selected item's connections named half-faded, legend lists all supported languages; fixed the Up button showing when there was nothing to go up from.
 - Explorer: Esc, an Up button and a radial-menu item go back up one level.
 - Explorer: layer picker (code / documentation / external) with dotted links to named external packages (`/api/external`, `graph_external` projection); focus mode after opening a folder; sliding dots on the selected item's lines.

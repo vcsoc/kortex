@@ -54,10 +54,15 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
     }
     config.validate()?;
     let root = config.resolved_root(&base)?;
+    let with_meaning = !args.no_meaning && !args.dry_run;
+    let bar = human.then(|| crate::progress::Progress::new(with_meaning, false));
     if human {
-        eprintln!("Indexing {} ...", root.display().to_string().escape_debug());
+        eprintln!();
+        eprintln!("  Kortex Indexer ({})", env!("CARGO_PKG_VERSION"));
+        eprintln!("  {}", root.display().to_string().escape_debug());
+        eprintln!();
     }
-    let r = kortex_indexer::index_at_root(
+    let indexed = kortex_indexer::index_at_root_with_progress(
         &root,
         &config,
         &kortex_indexer::Options {
@@ -66,11 +71,22 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
             verify: args.verify,
             strict_limits: args.strict_limits,
         },
-    )?;
+        &|event| {
+            if let Some(bar) = &bar {
+                bar.event(event);
+            }
+        },
+    );
+    if indexed.is_err()
+        && let Some(bar) = &bar
+    {
+        bar.finish();
+    }
+    let r = indexed?;
     // Search by meaning: cards, the deterministic term index and vectors from the embedded model.
     // Derived data, cached by text hash, so re-indexing only embeds what changed.
     let meaning = if r.committed && !args.no_meaning {
-        match ensure_meaning(&root, &config, human) {
+        match ensure_meaning(&root, &config, bar.as_deref()) {
             Ok(v) => v,
             Err(error) => {
                 if human {
@@ -82,6 +98,9 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
     } else {
         Value::Null
     };
+    if let Some(bar) = &bar {
+        bar.finish();
+    }
     let diagnostics = r.snapshot.diagnostics.len()
         + r.snapshot
             .files
@@ -113,6 +132,14 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
             r.parsed,
             r.reused
         );
+        if r.added + r.changed + r.deleted > 0 && r.reused > 0 {
+            println!(
+                "Changes       {} changed, {} added, {} deleted; {} unchanged files reused",
+                r.changed, r.added, r.deleted, r.reused
+            );
+        } else if r.reused > 0 {
+            println!("Changes       none; all {} files reused", r.reused);
+        }
         println!(
             "Graph         {} symbols, {} relationships",
             s.symbols().count(),
@@ -149,15 +176,25 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
         if diagnostics > 5 {
             println!("  ... {} more", diagnostics - 5);
         }
-        println!(
-            "{} in {:.2}s",
-            if r.committed {
-                "Index saved"
-            } else {
-                "Dry run - not saved"
-            },
-            start.elapsed().as_secs_f64()
-        );
+        let seconds = start.elapsed().as_secs_f64();
+        println!();
+        if r.committed {
+            println!("  Repository indexed successfully ({seconds:.1}s)");
+            println!();
+            println!(
+                "  {} files | {} symbols | {} relationships{}",
+                s.files.len(),
+                s.symbols().count(),
+                s.edges.len(),
+                meaning["vectors"]
+                    .as_u64()
+                    .map(|v| format!(" | {v} meaning vectors"))
+                    .unwrap_or_default()
+            );
+        } else {
+            println!("  Dry run complete - not saved ({seconds:.1}s)");
+        }
+        println!("  {}", root.display().to_string().escape_debug());
     }
     Ok(
         json!({"schema_version":"1.0","repo_id":r.snapshot.repo_id,"generation_id":r.snapshot.generation_id,"committed":r.committed,"files":r.snapshot.files.len(),"symbols":r.snapshot.symbols().count(),"edges":r.snapshot.edges.len(),"call_resolution":call_resolution(&r.snapshot),"meaning":meaning,"parsed":r.parsed,"reused":r.reused,"skipped_files":r.skipped,"partial":r.skipped > 0,"diagnostic_count":diagnostics,"diagnostics":r.snapshot.diagnostics}),
@@ -219,13 +256,28 @@ pub(crate) fn call_resolution(snapshot: &kortex_core::Snapshot) -> serde_json::V
     out
 }
 
-/// Build or complete the meaning index, reporting progress on stderr for people.
-pub(crate) fn ensure_meaning(root: &Path, config: &Config, human: bool) -> Result<Value> {
-    let mut last = 0usize;
+/// Build or complete the meaning index, feeding the progress bar when there is one.
+pub(crate) fn ensure_meaning(
+    root: &Path,
+    config: &Config,
+    bar: Option<&crate::progress::Progress>,
+) -> Result<Value> {
+    if let Some(bar) = bar {
+        bar.phase("terms", "Building the word and concept index for search");
+    }
+    let mut started = false;
     let mut progress = |done: usize, total: usize| {
-        if human && total > 0 && (done == 0 || done == total || done >= last + 2000) {
-            last = done;
-            eprintln!("Meaning index: embedding {done}/{total} ...");
+        if let Some(bar) = bar
+            && total > 0
+        {
+            if !started {
+                started = true;
+                bar.phase(
+                    "embed",
+                    &format!("Embedding {total} symbols with the bundled model"),
+                );
+            }
+            bar.step("embed", done, total);
         }
     };
     kortex_analysis::meaning::build_meaning(root, config, &mut progress)
