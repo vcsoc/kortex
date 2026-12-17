@@ -20,6 +20,15 @@ Implemented and locally tested:
 
 Not complete: comprehensive references/type/trait/receiver inference, all language/module constructs, large-scale quality/performance gates, platform release validation and security/provenance approval. Desktop runtime validation currently covers Linux only. Unsupported behavior is not represented by synthetic success.
 
+## Search by meaning
+
+`kortex query "authentication"` finds `requireAuth`, `JwtAuthGuard` and the login code even though no name contains the word, and says why. Results come in two layers:
+
+- **Determined** (no model): identifiers split into words (`requireAuth` is `require` + `auth`), stemming, a small reviewable concept lexicon (`authentication` ~ `auth`, `login`, `session`, `token`...), doc comments, and the headings of documents and requirements that describe a symbol. Every hit lists its reasons.
+- **Meaning**: an embedding model, **MiniLM-L6 (Apache-2.0, about 45 MB) compiled into the `kortex` binary** and run on the CPU: no download, no network, no Python. Vectors only rank results; they never create graph edges, and only hashes of their source text are stored.
+
+`kortex index` builds it (about 16 s for an 88,000-symbol project, then only changed symbols). The same two groups appear in `kortex query`, the MCP `query` tool (`data.layers`), the HTTP API and the explorer's search. `--no-meaning` skips it. The model loads (about 100 MB) only when a query needs it.
+
 ## Install (one line)
 
 macOS and Linux:

@@ -411,18 +411,13 @@ fn run(cli: Cli) -> Result<()> {
                 );
             }
             // Search by meaning needs its index (one time for indexes made before it existed).
-            if let Ok(config) = kortex_config::Config::load(&root, cli.config.as_deref()) {
-                if let Ok(effective) = config.resolved_root(&root) {
-                    if !kortex_analysis::meaning::meaning_complete(&effective, &config)
-                        .unwrap_or(true)
-                    {
-                        eprintln!(
-                            "Building the search-by-meaning index for this project (one time)..."
-                        );
-                        if let Err(error) = indexing::ensure_meaning(&effective, &config, true) {
-                            eprintln!("Meaning index not built: {error}");
-                        }
-                    }
+            if let Ok(config) = kortex_config::Config::load(&root, cli.config.as_deref())
+                && let Ok(effective) = config.resolved_root(&root)
+                && !kortex_analysis::meaning::meaning_complete(&effective, &config).unwrap_or(true)
+            {
+                eprintln!("Building the search-by-meaning index for this project (one time)...");
+                if let Err(error) = indexing::ensure_meaning(&effective, &config, true) {
+                    eprintln!("Meaning index not built: {error}");
                 }
             }
             // The desktop app is the primary explorer. If it is not installed or cannot start

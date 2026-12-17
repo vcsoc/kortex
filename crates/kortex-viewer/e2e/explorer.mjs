@@ -69,7 +69,7 @@ try {
   const lb = await page.evaluate(() => { const b = document.getElementById("layerBtn").getBoundingClientRect(), s = document.getElementById("stage").getBoundingClientRect(); return {left: b.left - s.left, bottom: s.bottom - b.bottom, closed: document.getElementById("layerPop").classList.contains("hidden")}; });
   check("layer button sits in the bottom-left corner of the graph", lb.left < 30 && lb.bottom < 30 && lb.closed, JSON.stringify(lb));
   await page.click("#layerBtn"); await page.waitForTimeout(300);
-  check("layer picker slides up with three layers", await page.evaluate(() => !document.getElementById("layerPop").classList.contains("hidden") && document.querySelectorAll("#layerRows input").length === 3));
+  check("layer picker slides up with three layers", await page.evaluate(() => !document.getElementById("layerPop").classList.contains("hidden") && document.querySelectorAll("#layerRows input").length >= 3));
   await page.click("#layerBtn"); await page.waitForTimeout(100);
   check("the layer button closes it", await page.evaluate(() => document.getElementById("layerPop").classList.contains("hidden")));
   for (const [name, click] of [["the graph", () => page.mouse.click(300, 300)], ["the side panel", () => page.mouse.click(1300, 500)], ["the toolbar", () => page.mouse.click(700, 22)]]) {
@@ -105,8 +105,10 @@ try {
     await page.evaluate(async id => { await expand(id); }, fdir); await page.waitForTimeout(2500);
     const f = await page.evaluate(() => { const live = [...nodes.entries()].filter(([, n]) => !n.ghost && !n.wait); return {on: focus.on, chip: !document.getElementById("focusChip").classList.contains("hidden"), kids: focus.kids.size, related: focus.set.size, total: live.length, faded: live.filter(([id]) => !focus.set.has(id)).length}; });
     check("opening a folder focuses on its contents and what links to them", f.on && f.chip && f.kids > 0 && f.related >= f.kids && f.faded > 0 && f.related < f.total, JSON.stringify(f));
-    const inView = await page.evaluate(() => [...focus.set].every(id => { const n = nodes.get(id), r = cv.getBoundingClientRect(); return !n || n.ghost || (n.px > -20 && n.py > -20 && n.px < r.width + 20 && n.py < r.height + 20); }));
-    check("the camera frames the focused items", inView);
+    const framing = await page.evaluate(() => { const r = cv.getBoundingClientRect(), kids = [...focus.kids].map(id => nodes.get(id)).filter(n => n && !n.ghost); project();
+      const cx = kids.reduce((s, n) => s + n.px, 0) / kids.length, cy = kids.reduce((s, n) => s + n.py, 0) / kids.length;
+      return {kidsVisible: kids.every(n => n.px > 0 && n.py > 0 && n.px < r.width && n.py < r.height), offX: Math.abs(cx - r.width / 2) / r.width, offY: Math.abs(cy - r.height / 2) / r.height, k: cam.k}; });
+    check("double-click centres the opened item's contents with its connections around it", framing.kidsVisible && framing.offX < 0.2 && framing.offY < 0.2, JSON.stringify(framing));
     await page.click("#focusChip"); await page.waitForTimeout(150);
     check("Show all clears the focus", await page.evaluate(() => !focus.on && document.getElementById("focusChip").classList.contains("hidden")));
     await page.evaluate(async id => { await expand(id); }, fdir).catch(() => {}); await page.waitForTimeout(300);
@@ -121,6 +123,20 @@ try {
   check("lines at the selected item animate (sliding dots)", !!dots && dots.paints > 15, JSON.stringify(dots));
   const idle = await page.evaluate(async () => { let paints = 0; const o = paint; paint = function () { paints++; return o(); }; await new Promise(r => setTimeout(r, 600)); paint = o; return paints; });
   check("nothing animates when nothing is selected", idle <= 2, idle + " paints");
+  // ---- group backgrounds ----
+  const blobs = await page.evaluate(async () => { let n = 0; const o = CanvasRenderingContext2D.prototype.drawImage; CanvasRenderingContext2D.prototype.drawImage = function (...a) { n++; return o.apply(this, a); }; view.groups = true; paint(); const on = n; n = 0; view.groups = false; paint(); const off = n; view.groups = true; CanvasRenderingContext2D.prototype.drawImage = o; return {on, off}; });
+  check("soft group backgrounds are drawn and can be switched off", blobs.on > 0 && blobs.off === 0, JSON.stringify(blobs));
+  // ---- search by meaning: results grouped by layer ----
+  await page.fill("#q", "authentication"); await page.waitForSelector("#results h2", {timeout: 30000}); await page.waitForTimeout(1500);
+  const lay = await page.evaluate(() => ({heads: [...document.querySelectorAll("#results h2")].map(h => h.textContent), rows: document.querySelectorAll("#results .result").length, why: !!document.querySelector("#results .rwhy"), sim: [...document.querySelectorAll("#results .rwhy")].some(e => /similarity/.test(e.textContent))}));
+  check("search results are grouped by layer: Determined and Meaning", lay.heads.length === 2 && /^Determined/.test(lay.heads[0]) && /^Meaning/.test(lay.heads[1]), JSON.stringify(lay));
+  check("each Determined hit says why and each Meaning hit shows similarity", lay.why && lay.sim, JSON.stringify(lay));
+  const viaMeaning = await page.evaluate(() => { const rows = [...document.querySelectorAll("#results .result")].filter(r => /similarity/.test(r.textContent)); return rows.length ? rows[0].dataset.id : null; });
+  if (viaMeaning) {
+    await page.click(`#results .result[data-id="${viaMeaning.replace(/"/g, '\\"')}"] .rhead`); await page.waitForTimeout(1500);
+    check("clicking a Meaning result shows its node in the graph", await page.evaluate(id => { const n = nodes.get(id); return !!n && (sel === id || n.ghost); }, viaMeaning));
+  }
+  await page.fill("#q", ""); await page.waitForTimeout(1200);
   // ---- legend pop-out ----
   check("legend is no longer in the right panel", await page.evaluate(() => !document.getElementById("panel").contains(document.getElementById("legendBody"))));
   const hb = await page.evaluate(() => { const b = document.getElementById("helpBtn").getBoundingClientRect(), s = document.getElementById("stage").getBoundingClientRect(); return {right: s.right - b.right, bottom: s.bottom - b.bottom, text: document.getElementById("helpBtn").textContent, hidden: document.getElementById("legendPop").classList.contains("hidden")}; });
@@ -145,6 +161,16 @@ try {
   check("READS/WRITES highlights the items they involve and fades the others", rel.n > 3 && rel.hl > 0 && rel.hl < rel.n && rel.kinds.every(k => k === "READS" || k === "WRITES"), JSON.stringify(rel));
   await page.evaluate(() => { for (const k of META.edge_kinds) setPill(k, !DOC_KINDS.has(k)); filtersChanged(); }); await page.waitForTimeout(400);
   check("restoring the default filter removes the fading", await page.evaluate(() => !act.on));
+  // ---- entry points highlighted on first load ----
+  await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1800);
+  const ent = await page.evaluate(() => { const live = [...nodes.entries()].filter(([, n]) => !n.ghost && !n.wait); return {on: entry.on, chip: !document.getElementById("entryChip").classList.contains("hidden"), entries: entry.set.size, total: live.length, names: [...entry.set].slice(0, 6).map(id => nodes.get(id).d.name)}; });
+  check("the first view highlights a handful of main entry items and fades the rest", ent.on && ent.chip && ent.entries >= 3 && ent.entries <= 14 && ent.entries < ent.total, JSON.stringify(ent));
+  await page.click("#entryChip"); await page.waitForTimeout(100);
+  check("Show all brings everything back", await page.evaluate(() => !entry.on));
+  await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1500);
+  await page.evaluate(() => select([...entry.set][0])); await page.waitForTimeout(200);
+  check("selecting something ends the entry-point emphasis", await page.evaluate(() => !entry.on));
+  await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1500); await page.evaluate(() => clearEntry());
   // ---- search: docked, filenames, reveal, details, clear ----
   const startCount = await page.evaluate(async () => (await api("/api/start")).nodes.length);
   const dock = await page.evaluate(() => { const q = document.getElementById("q").getBoundingClientRect(), t = document.querySelector("#panel .tabs").getBoundingClientRect(), p = document.getElementById("panel").getBoundingClientRect(); return {above: q.bottom <= t.top + 1, top: q.top - p.top < 20, vis: q.height > 10}; });
@@ -214,7 +240,8 @@ try {
   const total = await page.evaluate(() => STEPS.length); let okSteps = 0;
   for (let i = 0; i < total; i++) {
     await page.waitForFunction(i => document.getElementById("tour-count").textContent === "Step " + (i + 1) + " of " + STEPS.length, i, {timeout: 10000}); await page.waitForTimeout(250);
-    okSteps += await page.evaluate(() => { const s = STEPS[tour.i], t = s.target && document.querySelector(s.target); if (!t) return 1; const a = document.getElementById("tour-spot").getBoundingClientRect(), b = t.getBoundingClientRect(); return a.left <= b.left && a.top <= b.top && a.right >= b.right && a.bottom >= b.bottom ? 1 : 0; });
+    const stepOk = await page.evaluate(() => { const s = STEPS[tour.i], t = s.target && document.querySelector(s.target); if (!t) return 1; const a = document.getElementById("tour-spot").getBoundingClientRect(), b = t.getBoundingClientRect(); return a.left <= b.left && a.top <= b.top && a.right >= b.right && a.bottom >= b.bottom ? 1 : 0; });
+    okSteps += stepOk; if (!stepOk) console.log('  step not highlighted:', i + 1, await page.evaluate(() => STEPS[tour.i].title));
     if (i < total - 1) await page.click("#tour-next");
   }
   check("tutorial highlights every step's target", okSteps === total, `${okSteps}/${total}`);

@@ -36,3 +36,8 @@ Index flags: `--full`/`--incremental`, `--verify` (re-scan inventory), `--strict
 `changes --unstaged` (also default) compares worktree to staging; `--staged` compares staging to HEAD; `--base REF [--head REF]` selects revisions. Git is invoked with explicit arguments, external diff/text conversion disabled. Indexed citations may refer to older spans; heed staleness warnings.
 
 Exit codes: 0 success; 2 usage/config; 3 missing repo/index/symbol; 4 ambiguity; 5 explicitly required freshness failure (MCP/API); 6 storage/corruption; 7 partial/limits/content changed; 8 security refusal; 9 timeout/cancellation; 1 unexpected I/O/application failure. Architecture violations exit 10. Human output includes summaries or pretty JSON; `--json` is single-line machine output. Watch emits JSON Lines. MCP stdout is protocol-only.
+
+
+## Search by meaning
+
+`kortex query <text>` returns the ranked `items` plus `data.layers`: `determined` (words, stems, concepts, doc comments and linked documents, each with `why`), `meaning` (embedded-model hits with `similarity`) and `notes` (for example when the meaning index has not been built). Layers are first-page only. `--no-meaning` returns names and paths only. `kortex index` builds the meaning index (`--no-meaning` skips it); `kortex view` builds it once for older indexes. JSON of `kortex index --json` has a `meaning` object (cards, vectors, embedded_now, seconds).

@@ -129,6 +129,7 @@ class InstallerTests(unittest.TestCase):
         for expected in ("kortex", "kortex-viewer", "LICENSE"):
             self.assertIn(f"{root}/{expected}", names)
         self.assertTrue(any(n.startswith(f"{root}/notices/") for n in names))
+        self.assertIn(f"{root}/notices/all-MiniLM-L6-v2/LICENSE-Apache-2.0", names)
 
     def test_script_is_posix_shell_clean(self):
         if not shutil.which("shellcheck"):

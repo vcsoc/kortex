@@ -165,6 +165,35 @@ pub(crate) fn finish(
         ));
     }
     while serde_json::to_vec(&response)?.len() > budget {
+        // The layers beside the ranked list are the first thing to give way to a byte budget.
+        if operation == "query"
+            && let Some(layers) = response
+                .get_mut("data")
+                .and_then(|d| d.get_mut("layers"))
+                .and_then(Value::as_object_mut)
+        {
+            let mut trimmed = false;
+            for key in ["meaning", "determined"] {
+                if let Some(list) = layers.get_mut(key).and_then(Value::as_array_mut)
+                    && list.pop().is_some()
+                {
+                    trimmed = true;
+                    break;
+                }
+            }
+            if trimmed {
+                let note = json!("layers trimmed to fit the response byte budget");
+                match layers.get_mut("notes").and_then(Value::as_array_mut) {
+                    Some(notes) if !notes.contains(&note) => notes.push(note),
+                    Some(_) => {}
+                    None => {
+                        layers.insert("notes".into(), json!([note]));
+                    }
+                }
+                control.check()?;
+                continue;
+            }
+        }
         if !matches!(operation, "query" | "routes" | "files" | "docs" | "drift")
             || response["data"]["items"]
                 .as_array()

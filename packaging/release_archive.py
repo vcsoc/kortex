@@ -43,6 +43,11 @@ def collect(bin_dir: pathlib.Path, windows: bool):
         for path in sorted(notices.rglob("*")):
             if path.is_file() and not path.is_symlink():
                 files["notices/" + path.relative_to(notices).as_posix()] = (path, 0o644)
+    # The embedded embedding model is Apache-2.0: ship its licence and provenance with every archive.
+    model = ROOT / "crates/kortex-search/model"
+    for name in ("LICENSE-Apache-2.0", "README.md"):
+        if (model / name).is_file():
+            files[f"notices/all-MiniLM-L6-v2/{name}"] = (model / name, 0o644)
     for source, _ in files.values():
         if source.stat().st_size > MAX_BINARY:
             raise SystemExit(f"{source} is larger than the {MAX_BINARY} byte limit")

@@ -79,6 +79,8 @@ pub struct GraphView {
     activity: RefCell<HashMap<String, Vec<u32>>>,
     /// Per file: what it reaches outside the repository (label, kind index, count); loaded on first use.
     externals: RefCell<Option<FileExternals>>,
+    /// Embedding model for the Meaning layer of search (set by the application; loaded lazily).
+    embedder: std::cell::Cell<Option<&'static dyn crate::meaning::QueryEmbedder>>,
 }
 
 /// File index -> (label, kind index, count) for what the file reaches outside the repository.
@@ -302,6 +304,7 @@ impl GraphView {
             link_cache: RefCell::default(),
             activity: RefCell::default(),
             externals: RefCell::default(),
+            embedder: std::cell::Cell::new(None),
         })
     }
     pub fn generation(&self) -> &str {
@@ -670,6 +673,54 @@ impl GraphView {
         }
         Some(d)
     }
+    /// Let search use the embedded model for its Meaning layer.
+    pub fn set_embedder(&self, embedder: &'static dyn crate::meaning::QueryEmbedder) {
+        self.embedder.set(Some(embedder));
+    }
+    /// Layer 1 (words, stems, concepts, linked documents) and Layer 2 (meaning) as drawable nodes.
+    fn layer_nodes(&self, q: &str) -> Value {
+        let layered = match crate::meaning::layered(
+            &self.store.conn,
+            &self.generation,
+            q,
+            15,
+            self.embedder.get(),
+        ) {
+            Ok(l) => l,
+            Err(e) => {
+                return json!({"determined": [], "meaning": [], "notes": [format!("meaning search unavailable: {e}")]});
+            }
+        };
+        let ids: Vec<String> = layered
+            .determined
+            .iter()
+            .map(|h| h.reference.clone())
+            .chain(layered.meaning.iter().map(|h| h.reference.clone()))
+            .filter(|r| !r.starts_with("f:"))
+            .collect();
+        let symbols = self.symbols_by_ids(&ids).unwrap_or_default();
+        let node_of = |reference: &str| -> Option<Value> {
+            if let Some(path) = reference.strip_prefix("f:") {
+                return self.file_ix.get(path).map(|&f| self.file_node(f));
+            }
+            symbols.get(reference).cloned()
+        };
+        let mut determined = vec![];
+        for h in &layered.determined {
+            if let Some(mut n) = node_of(&h.reference) {
+                n["why"] = json!(h.why);
+                determined.push(n);
+            }
+        }
+        let mut meaning = vec![];
+        for h in &layered.meaning {
+            if let Some(mut n) = node_of(&h.reference) {
+                n["similarity"] = json!((h.similarity * 1000.0).round() / 1000.0);
+                meaning.push(n);
+            }
+        }
+        json!({"determined": determined, "meaning": meaning, "notes": layered.notes})
+    }
     pub fn search(&self, query: &str) -> Result<Value> {
         let q = query.trim();
         if q.is_empty() {
@@ -736,7 +787,10 @@ impl GraphView {
         ranked.sort_by_key(|r| (r.0, r.1));
         let total = ranked.len();
         ranked.truncate(40);
-        Ok(json!({"nodes":ranked.into_iter().map(|r|r.2).collect::<Vec<_>>(),"total":total}))
+        let layers = self.layer_nodes(q);
+        Ok(
+            json!({"nodes":ranked.into_iter().map(|r|r.2).collect::<Vec<_>>(),"total":total,"layers":layers}),
+        )
     }
     pub fn locate(&self, id: &str) -> Result<Value> {
         let (kind, rest) = self

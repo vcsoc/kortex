@@ -7,6 +7,8 @@ mod intelligence;
 #[cfg(test)]
 mod intelligence_tests;
 pub mod meaning;
+#[cfg(test)]
+mod meaning_tests;
 mod read_service;
 mod rules;
 mod test_map;
@@ -627,7 +629,7 @@ impl Service {
                 let mut data = json!({"items":hits});
                 // Two layers beside the ranked list: "determined" (words, stems, concepts, linked
                 // documents, each with its reason) and "meaning" (the embedded model). Never fails the query.
-                if args.get("meaning").and_then(Value::as_bool) != Some(false) {
+                if offset == 0 && args.get("meaning").and_then(Value::as_bool) != Some(false) {
                     data["layers"] = match self.store.search_layers(
                         string(args, "text")?,
                         limit.min(20),
@@ -848,12 +850,15 @@ pub fn open_graph_view(
 ) -> Result<kortex_storage::graphview::GraphView> {
     let (root, config) = resolve_registered_selection(repo_id, authorized_root, config_path)?;
     let (root, store) = open_store_at_root(&root, &config)?;
-    kortex_storage::graphview::GraphView::open(
+    let view = kortex_storage::graphview::GraphView::open(
         store,
         root,
         &config.index.storage,
         config.repository.max_file_size_bytes,
-    )
+    )?;
+    // Search by meaning: the embedded model loads the first time a search needs vectors.
+    view.set_embedder(meaning::shared_embedder());
+    Ok(view)
 }
 /// Add the graph overview to an index published before it existed (derived data only).
 /// Returns whether anything was built. Takes the writer lock briefly.

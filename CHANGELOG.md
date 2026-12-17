@@ -2,6 +2,7 @@
 
 ## 0.1.6 - Languages, documentation knowledge and drift
 
+- Search by meaning: Determined layer (identifier splitting, stemming, concept lexicon, doc comments, linked documents) plus Meaning layer from an embedded MiniLM-L6 model run in-process; `query` returns `data.layers`; `kortex index` builds the index; explorer groups results by layer. Explorer: group-area backgrounds and spread layout, entry-point highlighting on first load, double-click centres the item with its connections.
 - Explorer: layer picker (code / documentation / external) with dotted links to named external packages (`/api/external`, `graph_external` projection); focus mode after opening a folder; sliding dots on the selected item's lines.
 - One-line installers `install.sh` (macOS/Linux) and `install.ps1` (Windows) that download the matching GitHub Release archive, verify its SHA-256, install `kortex` and `kortex-viewer`, update PATH and run `kortex setup`; tag-triggered `release-public.yml` builds macOS (arm64, x86_64), Linux (x86_64, aarch64) and Windows (x86_64) archives with provenance attestation. Publishing needs the owner to set `KORTEX_PUBLIC_RELEASE_APPROVED=true` and push a `vX.Y.Z` tag.
 - Explorer: graphs no longer scramble while loading (the layout settles off-screen, then nodes glide into place); icons are 30% smaller.

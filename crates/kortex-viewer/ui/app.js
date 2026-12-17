@@ -94,13 +94,15 @@ function addNodes(list, near, parent) {
     const a = (hash(d.id) % 628) / 100, b = ((hash(d.id + "z") % 1000) / 1000 - 0.5) * 2;
     // In 3D, seed on a sphere so the layout starts spatial instead of flat.
     const flat = mode3d ? Math.sqrt(1 - b * b) : 1;
-    nodes.set(d.id, {d, x:base.x + (near ? j() : Math.cos(a) * ring * flat), y:base.y + (near ? j() : Math.sin(a) * ring * flat), z:(base.z || 0) + (mode3d ? (near ? j() : b * ring) : 0), vx:0, vy:0, vz:0, parent:parent || null, kids:new Set(), wait:true, seedNear:!!near, r:radius(d), born:-1e9});
+    nodes.set(d.id, {d, x:base.x + (near ? j() : Math.cos(a) * ring * flat), y:base.y + (near ? j() : Math.sin(a) * ring * flat), z:(base.z || 0) + (mode3d ? (near ? j() : b * ring) : 0), vx:0, vy:0, vz:0, parent:parent || null, kids:new Set(), wait:true, seedNear:!!near, grp:groupOf(d), r:radius(d), born:-1e9});
     if (parent && nodes.has(parent)) nodes.get(parent).kids.add(d.id);
     n++;
   }
   if (n) { layoutHeat = Math.max(layoutHeat, 150); scheduleLinks(); }
   return n;
 }
+// An item's area: its top-level folder (symbols and files share their file's), or "external".
+const groupOf = d => d.t === "x" ? "external" : ((d.path || "").split("/")[0] || null);
 const NODE_SCALE = 0.7; // overall icon size
 function radius(d) { return NODE_SCALE * (d.t === "d" ? 9 + Math.min(14, Math.sqrt(d.files || 1)) : d.t === "f" ? 8 + Math.min(7, Math.sqrt(d.deg || 0) * 0.8) : 7 + Math.min(8, Math.sqrt(d.deg || 0) * 0.7)); }
 function removeNode(id) {
@@ -162,6 +164,7 @@ async function showNeighbors(id) {
   const fresh = r.nodes.filter(n => !nodes.has(n.id)), list = [];
   addNodes(fresh, {x:nd.x, y:nd.y, z:nd.z || 0}, null); for (const n of fresh) list.push(n.id);
   added.set(id, (added.get(id) || []).concat(list));
+  setFocus(id, [id]);
   flash(r.nodes.length + " neighbours" + (r.total > r.nodes.length ? " of " + r.total + " (strongest shown)" : "") + ", " + fresh.length + " new");
   side();
 }
@@ -200,7 +203,7 @@ function center(id) { glideTo(id); }
 
 // ---- layout (2D or 3D force simulation) ----
 function step(alpha) {
-  const Z = mode3d, list = [...nodes.values()].filter(n => !n.ghost), cell = 90, grid = new Map();
+  const Z = mode3d, list = [...nodes.values()].filter(n => !n.ghost), cell = 160, grid = new Map();
   const key = (x, y, z) => x + "," + y + "," + z;
   list.forEach((a, i) => { const k = key(Math.floor(a.x / cell), Math.floor(a.y / cell), Z ? Math.floor(a.z / cell) : 0); (grid.get(k) || grid.set(k, []).get(k)).push(i); });
   list.forEach((a, i) => {
@@ -211,14 +214,27 @@ function step(alpha) {
         if (j <= i) continue;
         const b = list[j]; let rx = a.x - b.x, ry = a.y - b.y, rz = Z ? a.z - b.z : 0; const d2 = rx * rx + ry * ry + rz * rz + 0.01;
         if (d2 > cell * cell * 4) continue;
-        const f = (900 * alpha) / d2; rx *= f; ry *= f; rz *= f; a.vx += rx; a.vy += ry; a.vz += rz; b.vx -= rx; b.vy -= ry; b.vz -= rz;
+        const f = (3600 * alpha) / d2; rx *= f; ry *= f; rz *= f; a.vx += rx; a.vy += ry; a.vz += rz; b.vx -= rx; b.vy -= ry; b.vz -= rz;
       }
     }
   });
   for (const e of edges) {
     const a = nodes.get(e.a), b = nodes.get(e.b); if (!a || !b || a.ghost || b.ghost) continue;
-    const rx = b.x - a.x, ry = b.y - a.y, rz = Z ? b.z - a.z : 0, d = Math.sqrt(rx * rx + ry * ry + rz * rz) + 0.01, f = (d - 70) * 0.015 * alpha * Math.min(3, 1 + Math.log2(e.n));
+    const rx = b.x - a.x, ry = b.y - a.y, rz = Z ? b.z - a.z : 0, d = Math.sqrt(rx * rx + ry * ry + rz * rz) + 0.01, f = (d - 150) * 0.011 * alpha * Math.min(3, 1 + Math.log2(e.n));
     a.vx += rx / d * f; a.vy += ry / d * f; a.vz += rz / d * f; b.vx -= rx / d * f; b.vy -= ry / d * f; b.vz -= rz / d * f;
+  }
+  // Keep related things together: members of an area are drawn towards their area's centre, and
+  // areas push each other apart so the soft group backgrounds stay distinct.
+  const groups = new Map();
+  for (const a of list) { if (!a.grp) continue; let g = groups.get(a.grp); if (!g) groups.set(a.grp, g = {x: 0, y: 0, z: 0, n: 0, m: []}); g.x += a.x; g.y += a.y; g.z += a.z || 0; g.n++; g.m.push(a); }
+  const gs = [...groups.values()].filter(g => g.n > 1);
+  for (const g of gs) { g.x /= g.n; g.y /= g.n; g.z /= g.n; for (const a of g.m) { a.vx += (g.x - a.x) * 0.012 * alpha; a.vy += (g.y - a.y) * 0.012 * alpha; if (Z) a.vz += (g.z - a.z) * 0.012 * alpha; } }
+  for (let i = 0; i < gs.length; i++) for (let j = i + 1; j < gs.length; j++) {
+    const p = gs[i], q = gs[j]; let rx = p.x - q.x, ry = p.y - q.y, rz = Z ? p.z - q.z : 0; const d2 = rx * rx + ry * ry + rz * rz + 400, reach = 120 + 14 * (Math.sqrt(p.n) + Math.sqrt(q.n));
+    if (d2 > reach * reach * 4) continue;
+    const f = (26000 * alpha) / d2, d = Math.sqrt(d2); rx = rx / d * f; ry = ry / d * f; rz = rz / d * f;
+    for (const a of p.m) { a.vx += rx / Math.sqrt(p.n); a.vy += ry / Math.sqrt(p.n); a.vz += rz / Math.sqrt(p.n); }
+    for (const a of q.m) { a.vx -= rx / Math.sqrt(q.n); a.vy -= ry / Math.sqrt(q.n); a.vz -= rz / Math.sqrt(q.n); }
   }
   const clamp = v => Math.max(-30, Math.min(30, v));
   for (const a of list) {
@@ -257,20 +273,32 @@ function relayout(opts) {
   layoutHeat = 0; void total;
   for (const n of live) { const f = from.get(n); n.fx = f.x; n.fy = f.y; n.fz = f.z; n.vx = n.vy = n.vz = 0; if (n.wait) { n.wait = false; n.born = now; } }
   layoutAnim.t0 = now; layoutAnim.on = true;
-  if (focus.on && focus.fit && focus.set.size) { focus.fit = false; fitAfterLayout = false; fit(true, focus.set); }
+  if (focus.on && focus.fit && focus.set.size) { fitAfterLayout = false; focusFit(); }
   else if (fitAfterLayout || opts.fit) { fitAfterLayout = false; fit(opts.snap ? undefined : true); }
   draw();
 }
 const animE = now => Math.min(1, (now - layoutAnim.t0) / layoutAnim.dur) === 1 ? 1 : easeOut(Math.min(1, (now - layoutAnim.t0) / layoutAnim.dur));
 function resize() { const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1; cv.width = Math.max(1, r.width * dpr); cv.height = Math.max(1, r.height * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); paint(); /* resizing clears the canvas: repaint in the same task */ }
-function fitTarget(only) {
-  const list = [...nodes.entries()].filter(([id, n]) => !n.ghost && !n.wait && (!only || only.has(id))).map(([, n]) => n); if (!list.length) return null;
+function fitTarget(only, centre) {
+  const list = [...nodes.entries()].filter(([id, n]) => !n.ghost && !n.wait && !hiddenNode(n) && (!only || only.has(id))).map(([, n]) => n);
+  if (!list.length) return null;
   const r = cv.getBoundingClientRect();
+  // When asked to centre on some items, they sit in the middle of the view and the zoom is chosen so that
+  // everything in `only` is visible around them.
+  const mid = centre && centre.size ? [...nodes.entries()].filter(([id, n]) => centre.has(id) && !n.ghost).map(([, n]) => n) : [];
   if (mode3d) {
-    let cx = 0, cy = 0, cz = 0; for (const a of list) { cx += a.x; cy += a.y; cz += a.z; }
-    const p = {x:cx / list.length, y:cy / list.length, z:cz / list.length};
-    let R = 1; for (const a of list) R = Math.max(R, Math.hypot(a.x - p.x, a.y - p.y, a.z - p.z));
-    return {k:Math.min(Math.min(r.width, r.height) * 0.42 / R, 3), x:0, y:0, pivot:p};
+    const base = mid.length ? mid : list; let cx = 0, cy = 0, cz = 0; for (const a of base) { cx += a.x; cy += a.y; cz += a.z; }
+    const p = {x:cx / base.length, y:cy / base.length, z:cz / base.length};
+    // A few far-away stragglers must not shrink everything else: frame the nearest 92% when there are many.
+    const dist = list.map(a => Math.hypot(a.x - p.x, a.y - p.y, a.z - p.z)).sort((u, v) => u - v);
+    const R = Math.max(1, list.length > 30 && !mid.length ? dist[Math.ceil(dist.length * 0.92) - 1] : dist[dist.length - 1]);
+    return {k:Math.min(Math.min(r.width, r.height) * (mid.length ? 0.36 : 0.42) / R, 3), x:0, y:0, pivot:p};
+  }
+  const base = mid.length ? mid : list; let mx = 0, my = 0; for (const a of base) { mx += a.x; my += a.y; } mx /= base.length; my /= base.length;
+  if (mid.length) {
+    let w = 1, h = 1; for (const a of list) { w = Math.max(w, Math.abs(a.x - mx)); h = Math.max(h, Math.abs(a.y - my)); }
+    const k = Math.min((r.width / 2 - 50) / w, (r.height / 2 - 50) / h, 3);
+    return {k, x:-mx * k, y:-my * k, pivot:{...pivot}};
   }
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   for (const a of list) { x0 = Math.min(x0, a.x); y0 = Math.min(y0, a.y); x1 = Math.max(x1, a.x); y1 = Math.max(y1, a.y); }
@@ -278,8 +306,8 @@ function fitTarget(only) {
   return {k, x:-((x0 + x1) / 2) * k, y:-((y0 + y1) / 2) * k, pivot:{...pivot}};
 }
 // Frame everything. `animate` eases the camera there instead of snapping.
-function fit(animate, only) {
-  const to = fitTarget(only) || (only ? fitTarget() : null); if (!to) return;
+function fit(animate, only, centre) {
+  const to = fitTarget(only, centre) || (only ? fitTarget() : null); if (!to) return;
   cancelAnimationFrame(camAnim);
   if (animate !== true) { cam.k = to.k; cam.x = to.x; cam.y = to.y; pivot = to.pivot; draw(); return; }
   const from = {k:cam.k, x:cam.x, y:cam.y, p:{...pivot}}, t0 = performance.now(), lerp = (a, b, e) => a + (b - a) * e;
@@ -308,6 +336,26 @@ function project() {
   }
   return {min, max};
 }
+// ---- entry points: the first view keeps the main entry items bright (root files, first-level
+// folders; top-level documents in document projects) and fades the rest until you interact ----
+const entry = {on: false, set: new Set()};
+const ENTRY_FILE = /^(readme|index|main|app|lib|mod|package|cargo|pyproject|go|makefile|dockerfile|docker-compose|setup|manage|server|overview|introduction|summary)(\.|$)/i;
+function computeEntry() {
+  const live = [...nodes.entries()].filter(([, n]) => !n.ghost); // nodes may still be waiting for their first layout
+  const depth = d => (d.path || "").split("/").filter(Boolean).length;
+  const base = d => (d.path || d.name || "").split("/").pop();
+  const score = d => d.t === "d" ? 10 + Math.sqrt(d.files || 1) * 3 : (ENTRY_FILE.test(base(d)) ? 25 : 0) + (DOC_LANGS.has(d.lang) ? 6 : 0) + Math.sqrt(d.deg || 0);
+  let picked = live.filter(([, n]) => (n.d.t === "d" && depth(n.d) <= 1) || (n.d.t === "f" && (depth(n.d) <= 1 || (depth(n.d) <= 2 && ENTRY_FILE.test(base(n.d))))));
+  if (picked.length < 3) { // chains of single folders can push everything deeper: take the shallowest items instead
+    const min = Math.min(...live.map(([, n]) => depth(n.d)), 99); picked = live.filter(([, n]) => depth(n.d) <= min + 1 && n.d.t !== "s");
+  }
+  picked.sort((a, b) => score(b[1].d) - score(a[1].d));
+  entry.set = new Set(picked.slice(0, 14).map(([id]) => id));
+  entry.on = entry.set.size > 0 && entry.set.size < live.length;
+  const chip = $("entryChip"); if (chip) chip.classList.toggle("hidden", !entry.on);
+  draw();
+}
+function clearEntry() { if (!entry.on) return; entry.on = false; $("entryChip").classList.add("hidden"); draw(); }
 // ---- focus: after opening a folder/file, only what it contains and links to stays bright ----
 const focus = {on: false, root: null, kids: new Set(), set: new Set(), fit: false};
 function recomputeFocus() {
@@ -317,9 +365,22 @@ function recomputeFocus() {
   focus.set = set;
 }
 function setFocus(root, kids) {
+  clearEntry();
   focus.on = true; focus.root = root; focus.kids = new Set(kids); focus.fit = true; recomputeFocus();
   const nm = (nodes.get(root) && nodes.get(root).d.name) || root; $("focusChip").firstChild.textContent = "Focused on " + nm + " · ";
   $("focusChip").classList.remove("hidden"); draw();
+  if (!layoutHeat && ![...nodes.values()].some(n => n.wait)) setTimeout(() => { if (!layoutHeat && focus.on && focus.fit) focusFit(); }, 60);
+}
+// Bring the double-clicked item (or what it opened into) to the middle of the view, with the items
+// directly connected to it around it: the nearest connections only, so the zoom stays useful.
+function focusFit() {
+  if (!focus.on || !focus.set.size) return; focus.fit = false;
+  const mids = [...focus.kids].map(id => nodes.get(id)).filter(n => n && !n.ghost);
+  if (!mids.length) return;
+  let cx = 0, cy = 0, cz = 0; for (const n of mids) { cx += n.x; cy += n.y; cz += n.z || 0; } cx /= mids.length; cy /= mids.length; cz /= mids.length;
+  const around = [...focus.set].filter(id => !focus.kids.has(id) && nodes.get(id) && !nodes.get(id).ghost)
+    .map(id => { const n = nodes.get(id); return [id, Math.hypot(n.x - cx, n.y - cy, (n.z || 0) - cz)]; }).sort((a, b) => a[1] - b[1]).slice(0, 14).map(p => p[0]);
+  fit(true, new Set([...focus.kids, ...around]), focus.kids);
 }
 function clearFocus() { if (!focus.on) return; focus.on = false; focus.set = new Set(); focus.kids = new Set(); $("focusChip").classList.add("hidden"); draw(); }
 // ---- layers: 1 code, 2 documentation, 3 external (dotted links to named outside things) ----
@@ -350,11 +411,33 @@ function refreshActivity() {
   }, 120);
 }
 function enabledKinds(e) { return e.kinds.filter(k => { const n = META.edge_kinds[k[0]]; return enabled.has(n) && (e.ext ? layers.external : DOC_KINDS.has(n) ? layers.docs : layers.code); }); }
+// Soft, glowing area behind each group of related items (one pre-rendered blob per colour).
+const view = {groups: true}, blobCache = new Map();
+function blob(color) {
+  let c = blobCache.get(color); if (c) return c;
+  c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d"), r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  r.addColorStop(0, color + "ff"); r.addColorStop(0.45, color + "88"); r.addColorStop(1, color + "00"); g.fillStyle = r; g.fillRect(0, 0, 128, 128); blobCache.set(color, c); return c;
+}
+function drawGroupBackgrounds(r, now) {
+  const counts = new Map(); for (const n of nodes.values()) if (n.grp && !n.ghost && !n.wait && !hiddenNode(n)) counts.set(n.grp, (counts.get(n.grp) || 0) + 1);
+  ctx.save(); ctx.globalCompositeOperation = "lighter";
+  for (const [id, n] of nodes) {
+    if (!n.grp || n.ghost || n.wait || hiddenNode(n) || (counts.get(n.grp) || 0) < 2) continue;
+    if (n.px < -200 || n.py < -200 || n.px > r.width + 200 || n.py > r.height + 200) continue;
+    const dim = (sel && id !== sel && !(nodes.get(sel) && nodes.get(sel).grp === n.grp)) || (focus.on && !focus.set.has(id)) || (entry.on && !entry.set.has(id));
+    const born = n.born === undefined ? 1 : Math.min(1, Math.max(0, (now - n.born) / 600)), depthFade = mode3d ? 1 - 0.6 * Math.min(1, Math.max(0, (n.pd - (depthSm ? depthSm.min : 0)) / Math.max(1, depthSm ? depthSm.max - depthSm.min : 1))) : 1;
+    ctx.globalAlpha = (dim ? 0.03 : 0.17) * born * depthFade;
+    const size = Math.max(70, Math.min(260, 120 * Math.min(1.6, Math.max(0.5, cam.k)))) * (mode3d ? n.ps : 1) * (n.d.t === "d" ? 1.25 : 1);
+    ctx.drawImage(blob(colorOf(n.grp)), n.px - size, n.py - size, size * 2, size * 2);
+  }
+  ctx.restore();
+}
 function paint() {
   const r = cv.getBoundingClientRect(); ctx.clearRect(0, 0, r.width, r.height);
   const zoomText = "Zoom " + Math.round(cam.k * 100) + "%"; if (zoomText !== lastZoom) { lastZoom = zoomText; $("zoom").textContent = zoomText; }
   if (!META) return;
   const now = performance.now(), depth = project();
+  if (view.groups) drawGroupBackgrounds(r, now);
   // Smooth the depth range so brightness does not shimmer while the layout settles.
   depthSm = depthSm ? {min:depthSm.min + (depth.min - depthSm.min) * 0.2, max:depthSm.max + (depth.max - depthSm.max) * 0.2} : {...depth};
   const span = Math.max(1, depthSm.max - depthSm.min), clamp01 = v => Math.max(0, Math.min(1, v));
@@ -368,7 +451,7 @@ function paint() {
       const a = nodes.get(e.a), b = nodes.get(e.b); if (!a || !b || a.wait || b.wait || hiddenNode(a) || hiddenNode(b) || ((a.ghost || b.ghost) && !allowGhost)) continue;
       const ks = enabledKinds(e); if (!ks.length) continue;
       const hot = sel && (e.a === sel || e.b === sel), count = ks.reduce((t, k) => t + k[1], 0);
-      ctx.globalAlpha = (sel && !hot ? 0.05 : hot ? 0.95 : focus.on && !(focus.set.has(e.a) && focus.set.has(e.b)) ? 0.03 : e.inferred ? 0.22 : 0.4) * ((fade(a) + fade(b)) / 2) * mult * Math.min(born(a), born(b));
+      ctx.globalAlpha = (sel && !hot ? 0.05 : hot ? 0.95 : focus.on && !(focus.set.has(e.a) && focus.set.has(e.b)) ? 0.03 : entry.on && !sel && !(entry.set.has(e.a) || entry.set.has(e.b)) ? 0.08 : e.inferred ? 0.22 : 0.4) * ((fade(a) + fade(b)) / 2) * mult * Math.min(born(a), born(b));
       ctx.strokeStyle = ecol(META.edge_kinds[ks[0][0]]); ctx.lineWidth = Math.min(5, 1 + Math.log2(count) * 0.6) * (mode3d ? (a.ps + b.ps) / 2 : 1);
       if (e.ext) ctx.setLineDash([2, 5]); ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke(); if (e.ext) ctx.setLineDash([]);
       if (hot && !REDUCED_MOTION) { // dots slide along the lines at the selected item, in the direction of the relationship (source to target)
@@ -392,10 +475,11 @@ function paint() {
   ctx.textAlign = "center";
   for (const [id, nd] of order) {
     const x = nd.px, y = nd.py; if (x < -40 || y < -40 || x > r.width + 40 || y > r.height + 40) continue;
-    const hl = act.on && act.top[id], dim = (sel && !nbr.has(id)) || (focus.on && !focus.set.has(id) && id !== sel) || (act.on && !hl && id !== sel && !matches.has(id)), rad = Math.max(2.5, nd.r * Math.min(1.5, Math.max(0.55, cam.k)) * nd.ps), st = nodeStyle(nd.d), b = born(nd);
+    const hl = act.on && act.top[id], quiet = entry.on && !entry.set.has(id) && !sel && !focus.on && !matches.has(id), dim = (sel && !nbr.has(id)) || (focus.on && !focus.set.has(id) && id !== sel) || (act.on && !hl && id !== sel && !matches.has(id)), rad = Math.max(2.5, nd.r * Math.min(1.5, Math.max(0.55, cam.k)) * nd.ps), st = nodeStyle(nd.d), b = born(nd);
     if (b < 1) animating = true;
     nd.pr = rad;
-    ctx.globalAlpha = (dim ? 0.12 : 1) * fade(nd) * b; ctx.fillStyle = st.color;
+    ctx.globalAlpha = (dim ? 0.12 : quiet ? 0.3 : 1) * fade(nd) * b; ctx.fillStyle = st.color;
+    if (entry.on && entry.set.has(id) && !dim) { ctx.save(); ctx.globalAlpha = 0.55 * fade(nd) * b; ctx.strokeStyle = "#ffd479"; ctx.lineWidth = 2; ctx.shadowColor = "#ffd479"; ctx.shadowBlur = 14; ctx.beginPath(); ctx.arc(x, y, rad * (nd.d.t === "s" ? 1 : 1.45) + 5, 0, 6.283); ctx.stroke(); ctx.restore(); }
     if (hl && !dim) { // halo in the colour of the chosen relationship this item has most of
       ctx.save(); ctx.globalAlpha = 0.9 * fade(nd) * b; ctx.strokeStyle = ecol(hl[0]); ctx.lineWidth = 3; ctx.shadowColor = ecol(hl[0]); ctx.shadowBlur = 10;
       ctx.beginPath(); ctx.arc(x, y, rad * (nd.d.t === "s" ? 1 : 1.45) + 4, 0, 6.283); ctx.stroke(); ctx.restore();
@@ -420,7 +504,7 @@ function paint() {
     }
     ctx.textAlign = "left";
     const lab = mode3d ? clamp01((fade(nd) - 0.35) / 0.25) : 1; // fades out with distance instead of popping
-    const wanted = !dim && (nd.d.t === "d" || nd.d.t === "x" || hl || id === sel || id === hover || matches.has(id) || nbr.has(id) || cam.k > 1.4 || nodes.size < 60);
+    const wanted = !dim && (nd.d.t === "d" || nd.d.t === "x" || hl || (entry.on && entry.set.has(id)) || id === sel || id === hover || matches.has(id) || nbr.has(id) || cam.k > 1.4 || nodes.size < 60);
     if (wanted && lab > 0.02) { ctx.globalAlpha = Math.max(0.5, fade(nd)) * lab * b; ctx.fillStyle = "#dfe5f1"; ctx.font = Math.round(11 * (mode3d ? Math.min(1.4, Math.max(0.8, nd.ps)) : 1)) + "px system-ui"; ctx.fillText(nd.d.name, x + rad * 1.25 + 3, y + 4); }
     ctx.textAlign = "center";
   }
@@ -441,6 +525,7 @@ function pick(px, py) {
 function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
 function btn(label, fn) { const b = el("button", label); b.onclick = fn; return b; }
 async function select(id, keepTab) {
+  if (id) clearEntry();
   sel = id; draw(); side(); if (id && !keepTab) showTab("details");
   if (!id || id.startsWith("x:")) return;
   try { const d = await api("/api/node", {id, source:"1"}); detailFor = {id, d}; if (sel === id) side(d); if (sel === id) resultInfoRefresh(id); } catch (e) { flash(String(e.message || e)); }
@@ -487,13 +572,25 @@ function side(detail) {
 let searchTimer = 0, searchSeq = 0, searchActive = false;
 $("q").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 200); };
 async function runSearch() {
-  const q = $("q").value.trim(), seq = ++searchSeq;
+  const q = $("q").value.trim(), seq = ++searchSeq; if (q) clearEntry();
   if (!q) { await clearSearch(); return; }
   const r = await api("/api/search", {q}); if (seq !== searchSeq) return; // a newer query (or a clear) won
   searchActive = true; matches = new Set(); openResult = null;
-  for (const n of r.nodes) if (nodes.has(n.id)) matches.add(n.id);
-  showTab("explore"); const s = $("results"); s.replaceChildren(); s.append(el("h2", r.total + " matches" + (r.total > r.nodes.length ? " (best " + r.nodes.length + ")" : "")));
-  for (const n of r.nodes) s.append(resultRow(n));
+  const L = r.layers || {determined: [], meaning: [], notes: []};
+  // Layer 1 "Determined": names and paths first, then words, stems, concepts and linked documents (with reasons).
+  const seen = new Set(), determined = [];
+  for (const n of [...r.nodes, ...L.determined]) if (!seen.has(n.id)) { seen.add(n.id); determined.push(n); }
+  const meaning = L.meaning.filter(n => !seen.has(n.id));
+  for (const n of [...determined, ...meaning]) if (nodes.has(n.id)) matches.add(n.id);
+  showTab("explore"); const s = $("results"); s.replaceChildren();
+  const group = (title, hint, list, extra) => {
+    const h = el("h2", title + " · " + list.length); h.title = hint; s.append(h);
+    if (!list.length) s.append(el("div", extra || "Nothing found.", "rsub"));
+    for (const n of list) s.append(resultRow(n));
+  };
+  group("Determined", "Matches found by names, paths, word stems, a small concept lexicon, doc comments and linked documents. Each says why.", determined, "No exact or conceptual word matches.");
+  group("Meaning", "Matches ranked by the embedded language model: similar in meaning even without sharing words.", meaning, "Nothing close enough in meaning.");
+  for (const note of L.notes || []) s.append(el("div", note, "rsub"));
   draw();
 }
 // Clearing the search puts the graph back to the full starting view and drops every highlight.
@@ -520,7 +617,10 @@ function resultRow(n) {
   if (n.t === "s") { sub.append(el("span", n.kind + " · ")); sub.append(el("b", file)); sub.append(el("span", ":" + n.line)); }
   else { sub.append(el("b", n.t === "d" ? "folder" : n.lang ? n.lang + " file" : "file")); }
   const dir = dirName(n.path); if (dir) sub.append(el("div", dir, "rdir"));
-  text.append(sub); head.append(ico, text); row.append(head);
+  text.append(sub);
+  if (n.why && n.why.length) text.append(el("div", n.why.slice(0, 2).join(" · "), "rsub rwhy"));
+  if (n.similarity !== undefined) text.append(el("div", "meaning similarity " + Math.round(n.similarity * 100) + "%", "rsub rwhy"));
+  head.append(ico, text); row.append(head);
   head.onclick = () => openResultRow(row, n);
   return row;
 }
@@ -594,7 +694,7 @@ function infoBlock(info, d, withActions) {
 }
 // ---- wiring ----
 $("fit").onclick = () => fit(true);
-async function resetGraph() { glideId = null; clearFocus(); nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); closeRadial(); const st = await api("/api/start"); fitAfterLayout = true; addNodes(st.nodes, null, null); side(); draw(); }
+async function resetGraph() { glideId = null; clearFocus(); nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); closeRadial(); const st = await api("/api/start"); fitAfterLayout = true; addNodes(st.nodes, null, null); computeEntry(); side(); draw(); }
 $("reset").onclick = async () => { $("q").value = ""; searchSeq++; searchActive = false; openResult = null; $("results").replaceChildren(); await resetGraph(); };
 let drag = null;
 cv.oncontextmenu = e => e.preventDefault();
@@ -738,7 +838,7 @@ async function load(repo) {
     buildKindControls(); buildLegend();
     resize();
     addNodes(first.start.nodes, null, null); clearTimeout(linkTimer); edges = first.links.edges.filter(e => nodes.has(e.a) && nodes.has(e.b)); note(); side();
-    relayout({budget: 45, fit: true, snap: true}); // settled before the first frame; the nodes then grow out to their places
+    computeEntry(); relayout({budget: 45, fit: true, snap: true}); // settled before the first frame; the nodes then grow out to their places
     // Draw the first frame synchronously (the window may still be hidden, where animation frames
     // do not run), then reveal the window; the layout then settles visibly.
     fit(); paint(); if (TAURI) TAURI("show_window").catch(() => {});
@@ -877,6 +977,9 @@ const LAYER_INFO = [
 ];
 function buildLayerRows() {
   const box = $("layerRows"); box.replaceChildren();
+  const gr = el("label", undefined, "layer"), gcb = el("input"); gcb.type = "checkbox"; gcb.checked = view.groups; gcb.onchange = () => { view.groups = gcb.checked; draw(); };
+  const gsw = el("span", undefined, "sw"); gsw.style.background = "linear-gradient(135deg,#7a4dff,#ff6a8b)"; const gt = el("div"); gt.append(el("b", "Group areas"), el("small", "Soft coloured backgrounds behind items from the same top-level folder."));
+  gr.append(gcb, gsw, gt);
   for (const L of LAYER_INFO) {
     const row = el("label", undefined, "layer"), cb = el("input"); cb.type = "checkbox"; cb.dataset.layer = L.id; cb.checked = layers[L.id];
     cb.onchange = () => setLayer(L.id, cb.checked);
@@ -884,6 +987,7 @@ function buildLayerRows() {
     const t = el("div"); t.append(el("b", L.name), el("small", L.text)); const cnt = el("small", "", "count"); cnt.dataset.count = L.id; t.append(cnt);
     row.append(cb, sw, t); box.append(row);
   }
+  box.append(gr);
 }
 function syncLayerUI() {
   for (const cb of document.querySelectorAll("#layerRows input")) cb.checked = layers[cb.dataset.layer];
@@ -907,3 +1011,5 @@ window.addEventListener("blur", () => setLayerPop(false));
 buildLayerRows();
 
 $("focusChip").onclick = clearFocus;
+
+$("entryChip").onclick = clearEntry;

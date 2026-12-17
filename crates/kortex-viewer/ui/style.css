@@ -144,3 +144,7 @@ button.on{background:#1f3b66;border-color:var(--acc)}
 
 #focusChip{position:absolute;left:14px;top:12px;z-index:20;background:#161c28ee;border:1px solid var(--acc);border-radius:16px;padding:4px 12px;font-size:12px;color:var(--fg)}
 #focusChip b{color:var(--acc);font-weight:600}
+#entryChip{position:absolute;left:14px;top:12px;z-index:20;background:#161c28ee;border:1px solid #ffd479;border-radius:16px;padding:4px 12px;font-size:12px;color:var(--fg)}
+#entryChip b{color:#ffd479;font-weight:600}
+.rwhy{color:#9fb3d9;font-size:11.5px}
+#results h2{margin:12px 0 4px;font-size:13px;letter-spacing:.02em}

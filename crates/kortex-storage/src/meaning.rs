@@ -869,13 +869,16 @@ pub struct Layered {
 }
 
 /// Turns text into a unit vector with the model that built the stored vectors.
-pub trait QueryEmbedder {
+pub trait QueryEmbedder: Sync {
     fn model_key(&self) -> &str;
     fn embed_query(&self, text: &str) -> Result<Vec<f32>>;
 }
 
-/// Minimum cosine similarity for a Meaning hit. MiniLM puts clearly related text above ~0.30.
-pub const MIN_SIMILARITY: f64 = 0.30;
+/// Minimum cosine similarity for a Meaning hit. MiniLM gives 0.2-0.6 for related text of this
+/// kind (short code cards against a question), so the cut is low and a relative cut trims the tail.
+pub const MIN_SIMILARITY: f64 = 0.22;
+/// A hit must also reach this fraction of the best hit's similarity.
+pub const RELATIVE_CUT: f64 = 0.6;
 
 fn has_tables(conn: &Connection) -> Result<bool> {
     conn.query_row(

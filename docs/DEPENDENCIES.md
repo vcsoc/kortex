@@ -187,3 +187,14 @@ The GDScript provider uses `tree-sitter-gdscript` 6.1.0 (MIT, https://github.com
 | winnow | 0.7.15 | MIT |
 | winnow | 1.0.5 | MIT |
 | zmij | 1.0.23 | MIT |
+
+## Embedded embedding model (search by meaning)
+
+| Item | Version | Licence | Use |
+|---|---|---|---|
+| sentence-transformers/all-MiniLM-L6-v2 | revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` | Apache-2.0 | 6-layer, 384-dimension sentence encoder compiled into `kortex` (about 45 MB, weights as float16). Source, change (float16 storage) and digests: `crates/kortex-search/model/README.md`; licence shipped in release archives under `notices/all-MiniLM-L6-v2/`. |
+| tract-onnx | 0.23.10 | MIT OR Apache-2.0 | CPU inference for the fixed BERT graph; previously optional, now always built because the model is bundled. |
+| safetensors | 0.8.0 | Apache-2.0 | Reads the weight file at load. |
+
+Chosen by benchmark on 24 concept queries over 5,343 symbols of a real 88k-symbol project: MiniLM-L6 P@10 0.837 at 3.3 ms/symbol versus bge-small-en-v1.5 (MIT, 133 MB) 0.854 at 6.5 ms/symbol; MiniLM is half the size and twice as fast for the same hit rate (0.96).
+

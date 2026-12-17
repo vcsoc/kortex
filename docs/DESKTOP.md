@@ -22,6 +22,13 @@ The window title bar shows the project (`Kortex / Graph explorer · athena`). Th
 - With a node selected, clicking a line that leaves it moves the selection and the camera to the node at the other end. Hovering the line names the relationship and the target.
 - Right-click a folder, file or symbol for a radial menu whose actions fit the item (open folder / show symbols, details, neighbours, hide added neighbours, focus, copy name / location / path, collapse parent, hide). Click anywhere else or press Esc to close it.
 
+## Search by meaning, entry points, groups
+
+- Search results are grouped: **Determined** (names, paths, word stems, concepts, doc comments and linked documents, each with a one-line reason) and **Meaning** (the embedded model, with a similarity percentage). Clicking either reveals the node in the graph.
+- The first view keeps the main entry items bright (root files, first-level folders, top-level documents in documentation projects) with a gold halo and fades the rest; the *Show all* chip, a selection or a search ends it.
+- Items from the same top-level folder share a soft coloured background, and the layout keeps them together and spaced apart. Switch it off with *Group areas* in the layer picker.
+- Double-clicking an item opens it and centres it (or its contents) in the view with its nearest connected items around it.
+
 ## Layers, focus and flow
 
 - The **layer button** (bottom-left of the graph) slides up three layers: **1 Code**, **2 Documentation** and **3 External**. Untick a layer to hide it. External draws dotted lines to named outside things (packages, built-ins, test-framework globals) that your code reaches outside the repository, up to the 40 busiest. The panel closes on the button, a click anywhere else, or Esc.
