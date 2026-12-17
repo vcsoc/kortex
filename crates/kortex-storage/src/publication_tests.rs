@@ -255,3 +255,16 @@ fn real_commit_death_before_and_after_pointer_switch_keeps_readers_and_restart_a
         assert_snapshot(&Store::open(d.path(), false).unwrap(), &next);
     }
 }
+
+#[test]
+fn compressed_snapshot_chunks_round_trip_and_are_marked() {
+    let raw = br#"{"edges":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"#.repeat(200);
+    let packed = crate::compress_chunk(&raw).unwrap();
+    assert!(packed.starts_with(crate::COMPRESSED_CHUNK_MAGIC));
+    assert!(
+        packed.len() < raw.len() / 5,
+        "repetitive JSON must shrink a lot"
+    );
+    assert_eq!(crate::inflate_chunk(&packed).unwrap(), raw);
+    assert!(crate::inflate_chunk(b"KXZ1not deflate data").is_err());
+}

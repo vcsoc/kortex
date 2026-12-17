@@ -402,6 +402,7 @@ fn index_selected(
         files,
         edges: vec![],
         diagnostics: inventory.diagnostics,
+        memo: Default::default(),
     };
     let go_manifest =
         kortex_repo::read_confined(&root, "go.mod", config.repository.max_file_size_bytes)

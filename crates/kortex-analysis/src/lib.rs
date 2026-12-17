@@ -422,14 +422,45 @@ impl Service {
             )),
         }
     }
-    fn matching_edges(
+    /// Up to 501 edges that end (`incoming`) or start at `node` and satisfy `predicate`, in edge
+    /// order. Uses a per-snapshot table, so it costs the node's own edges, not a scan of all of them.
+    fn matching_edges_at(
         &self,
         control: &RequestControl,
+        node: &str,
+        incoming: bool,
         predicate: impl Fn(&kortex_core::Edge) -> bool,
     ) -> Result<Vec<&kortex_core::Edge>> {
+        control.check()?;
+        let key = format!(
+            "edges-by-end:{}:{}",
+            self.snapshot.generation_id,
+            self.snapshot.edges.len()
+        );
+        let table = self.snapshot.memo.cached(&key, || {
+            let mut by_source: std::collections::HashMap<String, Vec<u32>> =
+                std::collections::HashMap::new();
+            let mut by_target: std::collections::HashMap<String, Vec<u32>> =
+                std::collections::HashMap::new();
+            for (i, e) in self.snapshot.edges.iter().enumerate() {
+                by_source
+                    .entry(e.source_id.clone())
+                    .or_default()
+                    .push(i as u32);
+                if let Some(t) = &e.target_id {
+                    by_target.entry(t.clone()).or_default().push(i as u32);
+                }
+            }
+            (by_source, by_target)
+        });
+        let list = if incoming {
+            table.1.get(node)
+        } else {
+            table.0.get(node)
+        };
         let mut edges = vec![];
-        for edge in &self.snapshot.edges {
-            control.check()?;
+        for &i in list.into_iter().flatten() {
+            let edge = &self.snapshot.edges[i as usize];
             if predicate(edge) {
                 edges.push(edge);
                 if edges.len() == 501 {
@@ -649,18 +680,17 @@ impl Service {
             }
             "context" => {
                 let symbol = self.lookup_with_control(string(args, "symbol")?, &control)?;
-                let callers = self.matching_edges(&control, |e| {
-                    e.target_id.as_deref() == Some(&symbol.symbol_id) && e.kind == "CALLS"
-                })?;
-                let callees = self.matching_edges(&control, |e| {
-                    e.source_id == symbol.symbol_id && e.kind == "CALLS"
-                })?;
+                let callers = self
+                    .matching_edges_at(&control, &symbol.symbol_id, true, |e| e.kind == "CALLS")?;
+                let callees = self
+                    .matching_edges_at(&control, &symbol.symbol_id, false, |e| e.kind == "CALLS")?;
                 truncated = callers.len() > 500 || callees.len() > 500;
-                let references = self.matching_edges(&control, |e| {
-                    e.target_id.as_deref() == Some(&symbol.symbol_id) && e.kind == "REFERENCES"
-                })?;
-                let types = self.matching_edges(&control, |e| {
-                    e.source_id == symbol.symbol_id && e.kind == "USES_TYPE"
+                let references =
+                    self.matching_edges_at(&control, &symbol.symbol_id, true, |e| {
+                        e.kind == "REFERENCES"
+                    })?;
+                let types = self.matching_edges_at(&control, &symbol.symbol_id, false, |e| {
+                    e.kind == "USES_TYPE"
                 })?;
                 let associations = kortex_graph::traverse_with_control(
                     &self.snapshot,

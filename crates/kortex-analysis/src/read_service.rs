@@ -125,7 +125,9 @@ impl ReadService {
     fn materialize(&self, control: &RequestControl) -> Result<&Service> {
         control.check()?;
         if self.eager.get().is_none() {
+            let loaded = std::time::Instant::now();
             let snapshot = self.with_store(|store| store.read_session()?.load())?;
+            kortex_core::trace("load snapshot", loaded);
             control.check()?;
             self.check_snapshot(&snapshot)?;
             // No fallible I/O or user callback occurs between taking and retaining Store.

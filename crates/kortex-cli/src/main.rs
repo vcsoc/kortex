@@ -39,7 +39,7 @@ struct Cli {
     require_fresh: bool,
     #[arg(long, global = true)]
     generation_id: Option<String>,
-    #[arg(long, global = true, value_parser = clap::value_parser!(u64).range(1..=10000))]
+    #[arg(long, global = true, value_parser = clap::value_parser!(u64).range(1..=600000))]
     timeout_ms: Option<u64>,
     #[arg(long, global = true)]
     max_nodes: Option<usize>,
@@ -85,6 +85,10 @@ struct IndexArgs {
     /// Do not build the search-by-meaning index (the embedded model is not run).
     #[arg(long)]
     no_meaning: bool,
+    /// Afterwards rewrite the index file without its free pages (needs spare disk space about the
+    /// size of the live data). Indexes created by this version stay compact by themselves.
+    #[arg(long)]
+    compact: bool,
 }
 #[derive(Subcommand)]
 enum Command {

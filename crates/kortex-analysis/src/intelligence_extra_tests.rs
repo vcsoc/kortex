@@ -117,7 +117,7 @@ fn common_deadline_and_policy_overrides_are_validated() {
         .unwrap_err();
     assert_eq!(error.exit, 9);
     for args in [
-        json!({"text":"item","timeout_ms":10001}),
+        json!({"text":"item","timeout_ms":600001}),
         json!({"text":"item","max_response_bytes":16777217}),
         json!({"text":"item","limit":0}),
     ] {

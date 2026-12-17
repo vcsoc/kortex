@@ -145,6 +145,12 @@ impl Store {
         }
         if create {
             // Refuse unsupported schemas before any database-writing PRAGMA.
+            // A new index frees the file's pages back to the filesystem after each publish
+            // (this must be chosen before the first table exists).
+            if version == 0 {
+                conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")
+                    .map_err(db_error)?;
+            }
             maintenance::migrate(&conn, &directory, version)?;
             conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")
                 .map_err(db_error)?;
@@ -179,7 +185,7 @@ impl Store {
                     .prepare("SELECT seq,data FROM generation_snapshot_chunks WHERE generation_id=?1 ORDER BY seq")
                     .map_err(|_| Error::new("CORRUPT_INDEX", "snapshot chunks missing", 6))?;
                 let mut rows = statement.query([&generation]).map_err(db_error)?;
-                let mut bytes = Vec::new();
+                let mut stored: Vec<Vec<u8>> = Vec::new();
                 let mut expected = 0i64;
                 while let Some(row) = rows.next().map_err(db_error)? {
                     let seq: i64 = row.get(0).map_err(db_error)?;
@@ -191,9 +197,39 @@ impl Store {
                         ));
                     }
                     expected += 1;
-                    let chunk: Vec<u8> = row.get(1).map_err(db_error)?;
-                    bytes.extend_from_slice(&chunk);
+                    stored.push(row.get(1).map_err(db_error)?);
                 }
+                // Compressed chunks are independent, so they are inflated side by side.
+                let bytes = if stored
+                    .first()
+                    .is_some_and(|c| c.starts_with(COMPRESSED_CHUNK_MAGIC))
+                {
+                    let parts: Vec<Result<Vec<u8>>> = std::thread::scope(|scope| {
+                        let handles: Vec<_> = stored
+                            .iter()
+                            .map(|c| scope.spawn(move || inflate_chunk(c)))
+                            .collect();
+                        handles
+                            .into_iter()
+                            .map(|h| {
+                                h.join().unwrap_or_else(|_| {
+                                    Err(Error::new(
+                                        "CORRUPT_INDEX",
+                                        "snapshot chunk worker failed",
+                                        6,
+                                    ))
+                                })
+                            })
+                            .collect()
+                    });
+                    let mut all = Vec::new();
+                    for part in parts {
+                        all.extend_from_slice(&part?);
+                    }
+                    all
+                } else {
+                    stored.concat()
+                };
                 if bytes.is_empty() {
                     return Err(Error::new("CORRUPT_INDEX", "snapshot chunks missing", 6));
                 }
@@ -413,6 +449,35 @@ pub(crate) fn snapshot_chunk_bytes() -> usize {
         return n;
     }
     SNAPSHOT_CHUNK_BYTES
+}
+/// Marks a snapshot chunk stored as raw DEFLATE (the JSON compresses about tenfold). Chunks
+/// without it are the older uncompressed format and are still read.
+pub(crate) const COMPRESSED_CHUNK_MAGIC: &[u8; 4] = b"KXZ1";
+pub(crate) fn compress_chunk(raw: &[u8]) -> Result<Vec<u8>> {
+    use std::io::Write;
+    let mut out = COMPRESSED_CHUNK_MAGIC.to_vec();
+    let mut encoder = flate2::write::DeflateEncoder::new(out, flate2::Compression::new(3));
+    encoder
+        .write_all(raw)
+        .map_err(|e| Error::new("STORAGE_ERROR", e.to_string(), 6))?;
+    out = encoder
+        .finish()
+        .map_err(|e| Error::new("STORAGE_ERROR", e.to_string(), 6))?;
+    Ok(out)
+}
+fn inflate_chunk(stored: &[u8]) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::DeflateDecoder::new(&stored[COMPRESSED_CHUNK_MAGIC.len()..])
+        .read_to_end(&mut out)
+        .map_err(|e| {
+            Error::new(
+                "CORRUPT_INDEX",
+                format!("snapshot chunk cannot be decompressed: {e}"),
+                6,
+            )
+        })?;
+    Ok(out)
 }
 pub(crate) const SNAPSHOT_CHUNKS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS generation_snapshot_chunks(generation_id TEXT NOT NULL REFERENCES generations(id) ON DELETE CASCADE,seq INTEGER NOT NULL,data BLOB NOT NULL,PRIMARY KEY(generation_id,seq));";
 const SCHEMA: &str = "

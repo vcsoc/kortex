@@ -268,6 +268,7 @@ impl DifferentialStore {
             diagnostics: h.diagnostics,
             files,
             edges,
+            memo: Default::default(),
         })
     }
     /// FTS lives on the same MVCC connection as facts/header; no generation retagging.

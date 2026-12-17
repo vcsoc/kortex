@@ -25,7 +25,7 @@ storage = "repository"
 default_depth = 3
 max_depth = 10
 max_nodes = 500
-query_timeout_ms = 10000
+query_timeout_ms = 30000
 [search]
 backend = "sqlite_fts5"
 embeddings = "disabled"

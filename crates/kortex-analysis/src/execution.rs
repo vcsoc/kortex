@@ -80,7 +80,9 @@ pub(crate) fn freshness_files<'a>(
 ) -> Result<String> {
     control.check()?;
     // Discovery still reads/hashes every source; no metadata-only freshness shortcut.
+    let discovered = std::time::Instant::now();
     let inventory = kortex_repo::discover_with_control(root, config, control)?;
+    kortex_core::trace("freshness: discover and hash the working tree", discovered);
     control.check()?;
     let mut before = before;
     for file in &inventory.files {
@@ -199,6 +201,21 @@ pub(crate) fn finish(
                 .as_array()
                 .is_none_or(|items| items.len() <= 1)
         {
+            // Operations that return several lists (changes, context, impact...) give up the tail of
+            // their longest list instead of failing: the answer is marked truncated and says which.
+            if let Some(data) = response.get_mut("data").and_then(Value::as_object_mut)
+                && let Some(name) = trim_longest_list(data)
+            {
+                response["truncated"] = json!(true);
+                let note = json!(format!("{name} shortened to fit the response byte budget"));
+                match response.get_mut("warnings").and_then(Value::as_array_mut) {
+                    Some(w) if !w.contains(&note) => w.push(note),
+                    Some(_) => {}
+                    None => response["warnings"] = json!([note]),
+                }
+                control.check()?;
+                continue;
+            }
             return Err(Error::new(
                 "RESPONSE_BUDGET",
                 "response exceeds byte budget; narrow the query or reduce limit/depth",
@@ -218,4 +235,46 @@ pub(crate) fn finish(
     }
     control.check()?;
     Ok(response)
+}
+
+/// Drop the last fifth of the biggest top-level list in `data`; returns its name, or None when
+/// there is nothing left worth dropping.
+fn trim_longest_list(data: &mut serde_json::Map<String, Value>) -> Option<String> {
+    let name = data
+        .iter()
+        .filter_map(|(k, v)| {
+            v.as_array()
+                .filter(|a| a.len() > 1)
+                .map(|a| (k.clone(), serde_json::to_vec(a).map_or(0, |b| b.len())))
+        })
+        .max_by_key(|(_, size)| *size)?
+        .0;
+    let list = data.get_mut(&name)?.as_array_mut()?;
+    let keep = (list.len() * 4 / 5).min(list.len() - 1);
+    list.truncate(keep);
+    Some(name)
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    #[test]
+    fn the_longest_list_is_shortened_until_nothing_is_left_to_drop() {
+        let mut data = json!({"small":[1,2],"big":(0..100).collect::<Vec<_>>(),"scalar":5})
+            .as_object()
+            .cloned()
+            .unwrap();
+        assert_eq!(trim_longest_list(&mut data).as_deref(), Some("big"));
+        assert_eq!(data["big"].as_array().unwrap().len(), 80);
+        assert_eq!(data["small"].as_array().unwrap().len(), 2);
+        let mut rounds = 0;
+        while trim_longest_list(&mut data).is_some() {
+            rounds += 1;
+            assert!(rounds < 200, "must terminate");
+        }
+        assert!(
+            data["big"].as_array().unwrap().len() <= 1
+                && data["small"].as_array().unwrap().len() <= 1
+        );
+    }
 }

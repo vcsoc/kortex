@@ -2,6 +2,7 @@
 use crate::IndexArgs;
 use kortex_config::Config;
 use kortex_core::Result;
+use kortex_storage::Store;
 use serde_json::{Value, json};
 use std::path::Path;
 pub(crate) fn init_index(base: &Path, config_path: Option<&Path>) -> Result<Value> {
@@ -98,6 +99,36 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
     } else {
         Value::Null
     };
+    // Optional compaction, and a hint when a lot of the file is free space.
+    let mut compacted = Value::Null;
+    let mut reclaimable = 0u64;
+    if r.committed {
+        match Store::open_with_storage(&root, &config.index.storage, true).and_then(|mut store| {
+            if args.compact {
+                if let Some(bar) = &bar {
+                    bar.phase(
+                        "compact",
+                        "Compacting the index file (rewrites it; this can take a while)",
+                    );
+                }
+                let lock = store.writer_lock()?;
+                let (before, after) = store.compact(&lock)?;
+                Ok((json!({"bytes_before": before, "bytes_after": after}), 0))
+            } else {
+                Ok((Value::Null, store.reclaim_free_pages()?))
+            }
+        }) {
+            Ok((c, free)) => {
+                compacted = c;
+                reclaimable = free;
+            }
+            Err(error) => {
+                if human {
+                    eprintln!("Index not compacted: {error}");
+                }
+            }
+        }
+    }
     if let Some(bar) = &bar {
         bar.finish();
     }
@@ -195,9 +226,25 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
             println!("  Dry run complete - not saved ({seconds:.1}s)");
         }
         println!("  {}", root.display().to_string().escape_debug());
+        let mb = |b: u64| b as f64 / 1_048_576.0;
+        if let (Some(before), Some(after)) = (
+            compacted["bytes_before"].as_u64(),
+            compacted["bytes_after"].as_u64(),
+        ) {
+            println!(
+                "  Index file compacted: {:.0} MB -> {:.0} MB",
+                mb(before),
+                mb(after)
+            );
+        } else if reclaimable > 256 * 1_048_576 {
+            println!(
+                "  {:.0} MB of the index file is free space; run `kortex index --compact` to give it back.",
+                mb(reclaimable)
+            );
+        }
     }
     Ok(
-        json!({"schema_version":"1.0","repo_id":r.snapshot.repo_id,"generation_id":r.snapshot.generation_id,"committed":r.committed,"files":r.snapshot.files.len(),"symbols":r.snapshot.symbols().count(),"edges":r.snapshot.edges.len(),"call_resolution":call_resolution(&r.snapshot),"meaning":meaning,"parsed":r.parsed,"reused":r.reused,"skipped_files":r.skipped,"partial":r.skipped > 0,"diagnostic_count":diagnostics,"diagnostics":r.snapshot.diagnostics}),
+        json!({"schema_version":"1.0","repo_id":r.snapshot.repo_id,"generation_id":r.snapshot.generation_id,"committed":r.committed,"files":r.snapshot.files.len(),"symbols":r.snapshot.symbols().count(),"edges":r.snapshot.edges.len(),"call_resolution":call_resolution(&r.snapshot),"meaning":meaning,"compacted":compacted,"reclaimable_bytes":reclaimable,"parsed":r.parsed,"reused":r.reused,"skipped_files":r.skipped,"partial":r.skipped > 0,"diagnostic_count":diagnostics,"diagnostics":r.snapshot.diagnostics}),
     )
 }
 pub(crate) fn run(

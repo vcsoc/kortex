@@ -31,6 +31,22 @@ fn children(node: Node<'_>) -> Vec<Node<'_>> {
     let mut c = node.walk();
     node.named_children(&mut c).collect()
 }
+/// Whether a file could contain a framework application the route adapters recognise: they only
+/// start from a Python `fastapi`/`flask` import or a JavaScript/TypeScript `"express"` import, so a
+/// file without one cannot register routes and need not be parsed.
+fn may_register_routes(language: &str, source: &str) -> bool {
+    if language == "python" {
+        source.lines().any(|line| {
+            let line = line.trim_start();
+            (line.starts_with("from ") || line.starts_with("import "))
+                && (line.contains("fastapi") || line.contains("flask"))
+        })
+    } else {
+        source.contains("\"express\"")
+            || source.contains("'express'")
+            || source.contains("`express`")
+    }
+}
 fn nodes<'a>(root: Node<'a>, control: &RequestControl) -> Result<Vec<Node<'a>>> {
     let mut stack = vec![(root, 0)];
     let mut out = vec![];
@@ -360,7 +376,8 @@ fn route(
         http_method,
         path,
     ]);
-    let consumers=service.matching_edges(control, |e| e.kind=="CALLS" && e.target_id.as_deref()==Some(&handler.symbol_id) && matches!(e.resolution.as_str(),"exact"|"inferred"))?.into_iter().map(|e|json!({"symbol_id":e.source_id,"edge_id":e.id,"kind":"direct_handler_call","resolution":e.resolution,"confidence":e.confidence,"evidence":e.evidence,"source_span":e.source_span})).collect::<Vec<_>>();
+    let t_route = std::time::Instant::now();
+    let consumers=service.matching_edges_at(control, &handler.symbol_id, true, |e| e.kind=="CALLS" && matches!(e.resolution.as_str(),"exact"|"inferred"))?.into_iter().map(|e|json!({"symbol_id":e.source_id,"edge_id":e.id,"kind":"direct_handler_call","resolution":e.resolution,"confidence":e.confidence,"evidence":e.evidence,"source_span":e.source_span})).collect::<Vec<_>>();
     let upstream = kortex_graph::traverse_kinds_with_control(
         &service.snapshot,
         &handler.symbol_id,
@@ -369,8 +386,11 @@ fn route(
         &["CALLS", "TESTS"],
         control,
     )?;
+    kortex_core::trace("  route: consumers+upstream", t_route);
+    let t_tests = std::time::Instant::now();
     // Test identities require explicit framework AST or persisted TESTS evidence.
     let tests = crate::test_map::associations(service, &upstream.items, control)?;
+    kortex_core::trace("  route: test associations", t_tests);
     let provenance = json!({"adapter_version":"framework-ast-1","source_hash":file.content_hash,"generation_id":service.snapshot.generation_id,"location":location(file,node),"basis":"verified framework import + constructor binding + literal registration + indexed declaration"});
     let mut bounded = upstream.truncated || consumers.len() > 500;
     let mut partial = upstream.ambiguous_relationships > 0 || upstream.unresolved_relationships > 0;
@@ -414,6 +434,7 @@ pub fn discover(service: &Service, args: &Value, control: &RequestControl) -> Re
         .unwrap_or("");
     let mut items = vec![];
     let mut diagnostics = vec![];
+    let discovery = std::time::Instant::now();
     for file in &service.snapshot.files {
         if !matches!(
             file.language.as_str(),
@@ -436,6 +457,10 @@ pub fn discover(service: &Service, args: &Value, control: &RequestControl) -> Re
             }
         };
         control.check()?;
+        // Cheap pre-check: a file that cannot import a supported framework cannot register routes.
+        if !may_register_routes(&file.language, &source) {
+            continue;
+        }
         let grammar = match file.language.as_str() {
             "python" => tree_sitter_python::LANGUAGE.into(),
             "typescript" if file.path.ends_with(".tsx") => {
@@ -468,7 +493,15 @@ pub fn discover(service: &Service, args: &Value, control: &RequestControl) -> Re
                 .push(json!({"path":file.path,"message":"syntax errors; framework facts refused"}));
             continue;
         }
-        let all = nodes(tree.root_node(), control)?;
+        // One enormous or pathological file must not fail the whole listing: note it and move on.
+        let all = match nodes(tree.root_node(), control) {
+            Ok(all) => all,
+            Err(error) if error.code == "QUERY_LIMIT" => {
+                diagnostics.push(json!({"path":file.path,"message":"syntax tree too large to inspect for routes; skipped"}));
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         if file.imports.iter().any(|i| {
             matches!(
                 (i.module.as_str(), i.imported.as_str()),
@@ -714,6 +747,7 @@ pub fn discover(service: &Service, args: &Value, control: &RequestControl) -> Re
             }
         }
     }
+    kortex_core::trace("routes: scan files and build routes", discovery);
     kortex_search::sort_with_control(
         &mut items,
         |a, b| {
@@ -746,4 +780,33 @@ pub fn paginate(
     *items = items.iter().skip(offset).take(limit).cloned().collect();
     let cursor = more.then(|| crate::contracts::cursor(service, "routes", args, offset + limit));
     Ok((data, cursor))
+}
+
+#[cfg(test)]
+mod route_prefilter_tests {
+    use super::may_register_routes;
+    #[test]
+    fn only_files_importing_a_supported_framework_are_parsed() {
+        assert!(may_register_routes(
+            "python",
+            "import os\nfrom fastapi import FastAPI\n"
+        ));
+        assert!(may_register_routes("python", "import flask\n"));
+        assert!(!may_register_routes(
+            "python",
+            "import os\nx = {}.get('flask')\n"
+        ));
+        assert!(may_register_routes(
+            "javascript",
+            "import express from \"express\";\n"
+        ));
+        assert!(may_register_routes(
+            "typescript",
+            "import express from 'express';"
+        ));
+        assert!(!may_register_routes(
+            "typescript",
+            "const x = 1; // not a framework\n"
+        ));
+    }
 }

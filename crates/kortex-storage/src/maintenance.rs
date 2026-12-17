@@ -317,3 +317,56 @@ impl Store {
         })
     }
 }
+
+impl crate::Store {
+    /// Bytes inside the index file that are free pages (reclaimable by [`Store::compact`]).
+    pub fn reclaimable_bytes(&self) -> Result<u64> {
+        let free: i64 = self
+            .conn
+            .query_row("PRAGMA freelist_count", [], |r| r.get(0))
+            .map_err(db_error)?;
+        let page: i64 = self
+            .conn
+            .query_row("PRAGMA page_size", [], |r| r.get(0))
+            .map_err(db_error)?;
+        Ok((free.max(0) * page.max(0)) as u64)
+    }
+    /// Hand free pages back to the filesystem (indexes with incremental auto-vacuum only; others
+    /// are compacted explicitly). Cheap when little is free. Returns the bytes still reclaimable.
+    pub fn reclaim_free_pages(&mut self) -> Result<u64> {
+        let mode: i64 = self
+            .conn
+            .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
+            .map_err(db_error)?;
+        if mode == 2 {
+            self.conn
+                .execute_batch("PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);")
+                .map_err(db_error)?;
+        }
+        self.reclaimable_bytes()
+    }
+    /// Rewrite the index file without its free pages and switch it to incremental auto-vacuum so
+    /// later publishes keep it small. Needs free disk space about the size of the live data and
+    /// the writer lock; the index stays valid throughout. Returns (bytes before, bytes after).
+    pub fn compact(&mut self, lock: &crate::WriterLock) -> Result<(u64, u64)> {
+        if lock.directory != self.directory {
+            return Err(Error::new(
+                "WRITER_LOCK_MISMATCH",
+                "writer lock belongs to another repository",
+                8,
+            ));
+        }
+        let size = |dir: &Path| {
+            std::fs::metadata(dir.join("index.db"))
+                .map(|m| m.len())
+                .unwrap_or(0)
+        };
+        let before = size(&self.directory);
+        self.conn
+            .execute_batch(
+                "PRAGMA auto_vacuum=INCREMENTAL; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);",
+            )
+            .map_err(db_error)?;
+        Ok((before, size(&self.directory)))
+    }
+}

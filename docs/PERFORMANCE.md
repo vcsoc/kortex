@@ -29,3 +29,20 @@ Unchanged per-file facts are cached by content/parser/config fingerprints. Chang
 Fixture tests assert direct-call/import behavior, actual spans, missing/ambiguous targets, shadowing/export visibility, unrelated names and malformed syntax. Full/incremental facts and edges are compared, including renamed/deleted files. BFS reachability and every returned evidence path are exhaustively checked against independent transitive closure for all 4,096 loop-free directed four-node graph configurations. Killed-writer rollback and old-reader graph/FTS consistency are tested.
 
 Those finite assertions are not a broad language precision/recall or search relevance evaluation. Measured with cargo-llvm-cov 0.9.1 and official Rust 1.99.1 LLVM tools: 90.92% workspace line coverage. Critical storage/repo sources measure 92.30%; the 90% threshold command exits 0. Both configured line-coverage targets pass locally after all four crew tracks and parent integration. These are line metrics, not proof of semantic completeness.
+
+## Large repositories: what costs what (measured on a 14,000-file Python/TypeScript/Rust monorepo)
+
+Index: 509k symbols, 3.25M relationships.
+
+| Where the bytes were (12.7 GB) | MB |
+|---|---|
+| `edges` rows (columns plus a JSON copy of each edge) | 3,186 |
+| `generation_snapshot_chunks` (whole graph as one JSON document) | 2,773 |
+| `files.facts_json` | 950 |
+| `nodes` | 831 |
+| indexes on `edges` (kind, source, target, primary key, ordered-paging projection) | about 3,900 |
+
+Each edge is stored about 2 KB over: ~315 bytes of columns, ~590 bytes of JSON that repeats the same 64-hex ids, and seven index entries that repeat them again. Compressing the snapshot (done) cut 2.8 GB to 0.6 GB, and freeing pages inside the file (done) cut another ~1 GB: the same index is now 9.9 GB. Remaining structural fixes, in order of payoff: store the ids once (shorter ids or integer keys), drop the JSON copy of columns from `edges`/`nodes`, replace the `read_edge_order` projection (1.2 GB) with an index on `edges`, and persist the snapshot in a form that loads without parsing all of it.
+
+Every command except `query` and `status` loads the whole snapshot (about 3.3 s and a few GB of memory on this repo) and re-hashes the working tree to check freshness (1 to 3 s). That is the 4 to 6 s floor per command. Operations that traverse the graph used to rebuild a map of all 3.25M edges on every call (twice per route, per changed symbol); they now share one table per loaded snapshot, which is what made `routes` and `changes` time out. Set `KORTEX_TRACE=1` to print where the time goes.
+

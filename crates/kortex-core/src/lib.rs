@@ -143,13 +143,131 @@ pub struct Snapshot {
     pub files: Vec<ParsedFile>,
     pub edges: Vec<Edge>,
     pub diagnostics: Vec<String>,
+    /// Lookup tables derived from this snapshot on first use. Not part of the data: never
+    /// serialised, copied or compared.
+    #[serde(skip)]
+    pub memo: Memo,
+}
+
+/// Derived, lazily built lookup tables for one loaded snapshot (symbol-id index, graph
+/// adjacency). They exist so that repeated questions about a large snapshot cost a hash lookup
+/// instead of a scan of millions of records.
+#[derive(Default)]
+pub struct Memo {
+    inner: std::sync::Mutex<MemoInner>,
+}
+#[derive(Default)]
+struct MemoInner {
+    symbols: Option<std::sync::Arc<SymbolIndex>>,
+    cached: Vec<(String, std::sync::Arc<dyn std::any::Any + Send + Sync>)>,
+}
+struct SymbolIndex {
+    files: usize,
+    symbols: usize,
+    map: std::collections::HashMap<String, (u32, u32)>,
+}
+impl Clone for Memo {
+    fn clone(&self) -> Self {
+        Self::default() // a copy may be edited, so it starts without derived data
+    }
+}
+impl std::fmt::Debug for Memo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Memo")
+    }
+}
+impl Memo {
+    /// Return the cached value for `key`, building it with `build` the first time. Callers put
+    /// everything the value depends on (for example the edge count) into the key. A failed build
+    /// caches nothing.
+    pub fn try_cached<T: std::any::Any + Send + Sync, E>(
+        &self,
+        key: &str,
+        build: impl FnOnce() -> std::result::Result<T, E>,
+    ) -> std::result::Result<std::sync::Arc<T>, E> {
+        {
+            let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some((_, v)) = inner.cached.iter().find(|(k, _)| k == key)
+                && let Ok(v) = v.clone().downcast::<T>()
+            {
+                return Ok(v);
+            }
+        }
+        let built = std::sync::Arc::new(build()?); // built outside the lock: it can be slow
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if inner.cached.len() >= 6 {
+            inner.cached.remove(0);
+        }
+        inner.cached.push((key.to_owned(), built.clone()));
+        Ok(built)
+    }
+}
+impl Memo {
+    /// As [`Memo::try_cached`] for builds that cannot fail.
+    pub fn cached<T: std::any::Any + Send + Sync>(
+        &self,
+        key: &str,
+        build: impl FnOnce() -> T,
+    ) -> std::sync::Arc<T> {
+        match self.try_cached::<T, std::convert::Infallible>(key, || Ok(build())) {
+            Ok(v) => v,
+            Err(never) => match never {},
+        }
+    }
 }
 impl Snapshot {
     pub fn symbols(&self) -> impl Iterator<Item = &Symbol> {
         self.files.iter().flat_map(|f| &f.symbols)
     }
+    fn symbol_total(&self) -> usize {
+        self.files.iter().map(|f| f.symbols.len()).sum()
+    }
+    /// The symbol with this id (first in file order if ids repeat). Hash lookup after the first
+    /// call; falls back to a scan if the snapshot was edited after the table was built.
     pub fn symbol(&self, id: &str) -> Option<&Symbol> {
+        let index = {
+            let mut inner = self.memo.inner.lock().unwrap_or_else(|p| p.into_inner());
+            match &inner.symbols {
+                Some(index) if index.files == self.files.len() => index.clone(),
+                _ => {
+                    let mut map = std::collections::HashMap::new();
+                    let mut total = 0usize;
+                    for (f, file) in self.files.iter().enumerate() {
+                        for (s, symbol) in file.symbols.iter().enumerate() {
+                            total += 1;
+                            map.entry(symbol.symbol_id.clone())
+                                .or_insert((f as u32, s as u32));
+                        }
+                    }
+                    let index = std::sync::Arc::new(SymbolIndex {
+                        files: self.files.len(),
+                        symbols: total,
+                        map,
+                    });
+                    inner.symbols = Some(index.clone());
+                    index
+                }
+            }
+        };
+        if let Some(&(f, s)) = index.map.get(id) {
+            if let Some(symbol) = self
+                .files
+                .get(f as usize)
+                .and_then(|file| file.symbols.get(s as usize))
+                && symbol.symbol_id == id
+            {
+                return Some(symbol);
+            }
+        } else if index.symbols == self.symbol_total() {
+            return None; // not present, and nothing was added since the table was built
+        }
         self.symbols().find(|s| s.symbol_id == id)
+    }
+}
+/// Print how long a step took when `KORTEX_TRACE` is set (performance debugging; otherwise free).
+pub fn trace(label: &str, started: std::time::Instant) {
+    if std::env::var_os("KORTEX_TRACE").is_some() {
+        eprintln!("trace: {label}: {:.2}s", started.elapsed().as_secs_f64());
     }
 }
 pub const PARSER_VERSION: &str = "tree-sitter-0.25-kortex-11";
@@ -183,5 +301,67 @@ mod tests {
     fn identity_is_delimited() {
         assert_ne!(id(&["ab", "c"]), id(&["a", "bc"]));
         assert_eq!(id(&["x"]), id(&["x"]));
+    }
+}
+
+#[cfg(test)]
+mod memo_tests {
+    use super::*;
+    fn symbol(id: &str) -> Symbol {
+        serde_json::from_value(serde_json::json!({
+            "symbol_id": id, "symbol_revision_id": "", "repo_id": "", "kind": "function", "language": "python",
+            "name": id, "qualified_name": id, "file_path": "a.py",
+            "span": {"start_byte":0,"end_byte":0,"start_line":1,"start_col":0,"end_line":1,"end_col":0},
+            "signature": "", "visibility": "", "attributes": null, "content_hash": "", "doc_comment": null, "owner_id": null
+        }))
+        .unwrap()
+    }
+    fn file(symbols: Vec<Symbol>) -> ParsedFile {
+        ParsedFile {
+            path: "a.py".into(),
+            language: "python".into(),
+            content_hash: String::new(),
+            size_bytes: 0,
+            symbols,
+            references: vec![],
+            imports: vec![],
+            import_scopes: vec![],
+            import_spans: vec![],
+            diagnostics: vec![],
+        }
+    }
+    #[test]
+    fn symbol_lookup_is_indexed_and_follows_later_edits() {
+        let mut snapshot = Snapshot {
+            files: vec![file(vec![symbol("one"), symbol("two")])],
+            ..Default::default()
+        };
+        assert_eq!(
+            snapshot.symbol("two").map(|s| s.symbol_id.as_str()),
+            Some("two")
+        );
+        assert!(snapshot.symbol("three").is_none());
+        // Edited after the table was built: a new symbol must still be found, a removed one must not.
+        snapshot.files[0].symbols.push(symbol("three"));
+        assert!(snapshot.symbol("three").is_some());
+        snapshot.files[0].symbols.remove(0);
+        assert!(snapshot.symbol("one").is_none());
+        assert!(snapshot.symbol("two").is_some());
+        // A clone starts without derived data and stays correct.
+        assert!(snapshot.clone().symbol("two").is_some());
+    }
+    #[test]
+    fn failed_cache_builds_are_not_kept() {
+        let memo = Memo::default();
+        assert!(
+            memo.try_cached::<u32, &str>("k", || Err("deadline"))
+                .is_err()
+        );
+        assert_eq!(*memo.try_cached::<u32, &str>("k", || Ok(7)).unwrap(), 7);
+        assert_eq!(
+            *memo.cached("k", || 9u32),
+            7,
+            "the first successful build wins"
+        );
     }
 }

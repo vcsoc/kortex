@@ -136,9 +136,29 @@ impl Store {
             let mut insert = tx
                 .prepare("INSERT INTO generation_snapshot_chunks(generation_id,seq,data) VALUES(?1,?2,?3)")
                 .map_err(db_error)?;
-            for (seq, chunk) in raw.as_bytes().chunks(chunk_bytes).enumerate() {
+            // Compress the chunks side by side, then insert them in order.
+            let pieces: Vec<&[u8]> = raw.as_bytes().chunks(chunk_bytes).collect();
+            let packed: Vec<Result<Vec<u8>>> = std::thread::scope(|scope| {
+                let handles: Vec<_> = pieces
+                    .iter()
+                    .map(|p| scope.spawn(move || crate::compress_chunk(p)))
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| {
+                        h.join().unwrap_or_else(|_| {
+                            Err(Error::new(
+                                "STORAGE_ERROR",
+                                "snapshot compression worker failed",
+                                6,
+                            ))
+                        })
+                    })
+                    .collect()
+            });
+            for (seq, chunk) in packed.into_iter().enumerate() {
                 insert
-                    .execute(params![snapshot.generation_id, seq as i64, chunk])
+                    .execute(params![snapshot.generation_id, seq as i64, chunk?])
                     .map_err(db_error)?;
             }
         }
@@ -274,6 +294,16 @@ impl Store {
         let start = Instant::now();
         tx.commit().map_err(db_error)?;
         timings.durable_commit = start.elapsed();
+        // Give the previous generation's pages back (only indexes created with incremental
+        // auto-vacuum; older ones are compacted explicitly, see `Store::compact`).
+        if self
+            .conn
+            .query_row("PRAGMA auto_vacuum", [], |r| r.get::<_, i64>(0))
+            .unwrap_or(0)
+            == 2
+        {
+            let _ = self.conn.execute_batch("PRAGMA incremental_vacuum;");
+        }
         Ok(timings)
     }
 }

@@ -11,6 +11,8 @@ kortex-core.workspace = true
 # Shared descriptor-relative placement/capability policy; existing workspace crate.
 kortex-repo.workspace = true
 rusqlite.workspace = true
+# Compresses the stored graph snapshot (pure Rust miniz_oxide backend); MIT OR Apache-2.0, already in the tree.
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 fs2.workspace = true
 serde.workspace = true
 serde_json.workspace = true

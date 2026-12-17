@@ -39,6 +39,7 @@ fn span(phase: &str, meaning: bool, only_meaning: bool) -> (f64, f64) {
         "save" => (73.0, 88.0),
         "terms" => (88.0, 90.0),
         "embed" => (90.0, 100.0),
+        "compact" => (99.0, 100.0),
         _ => (0.0, 0.0),
     };
     if meaning {

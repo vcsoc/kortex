@@ -45,8 +45,8 @@ try {
   const rightmost = () => { let best = null; for (const [id, n] of nodes) { if (n.ghost) continue; const r = cv.getBoundingClientRect(); if (!best || n.px > best.px) best = {px: n.px, py: n.py, x: r.left + n.px, y: r.top + n.py}; } return best; };
   const edge = await probe(rightmost);
   check("tooltip is readable at the right edge of the graph", !!edge && edge.shown && edge.inside && edge.w > 60 && edge.h < 90, JSON.stringify(edge));
-  await page.mouse.move(700, 62); await page.waitForTimeout(100);
-  check("no tooltip over the filter pills", await page.evaluate(() => document.getElementById("tip").style.display !== "block"));
+  await page.mouse.move(1300, 500); await page.waitForTimeout(100);
+  check("no graph tooltip over the side panel", await page.evaluate(() => document.getElementById("tip").style.display !== "block"));
   await page.mouse.move(700, 400); await page.waitForTimeout(100);
   // ---- loading: the layout settles off-screen, then nodes glide into place (no visible scramble) ----
   const calm = await page.evaluate(async () => {

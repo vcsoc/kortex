@@ -101,7 +101,7 @@ fn nullable(schema: Value) -> Value {
     json!({"anyOf":[schema,{"type":"null"}]})
 }
 pub fn input_schema(operation: &str) -> Value {
-    let mut properties = json!({"require_fresh":{"type":"boolean"},"generation_id":string(),"max_response_bytes":{"type":"integer","minimum":1024,"maximum":16777216},"timeout_ms":{"type":"integer","minimum":1,"maximum":10000}});
+    let mut properties = json!({"require_fresh":{"type":"boolean"},"generation_id":string(),"max_response_bytes":{"type":"integer","minimum":1024,"maximum":16777216},"timeout_ms":{"type":"integer","minimum":1,"maximum":600000}});
     let bounds = json!({"depth":{"type":"integer","minimum":0,"maximum":10},"max_nodes":{"type":"integer","minimum":1,"maximum":10000}});
     let mut required = vec![];
     let mut add = |value: Value| {

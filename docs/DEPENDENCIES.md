@@ -198,3 +198,9 @@ The GDScript provider uses `tree-sitter-gdscript` 6.1.0 (MIT, https://github.com
 
 Chosen by benchmark on 24 concept queries over 5,343 symbols of a real 88k-symbol project: MiniLM-L6 P@10 0.837 at 3.3 ms/symbol versus bge-small-en-v1.5 (MIT, 133 MB) 0.854 at 6.5 ms/symbol; MiniLM is half the size and twice as fast for the same hit rate (0.96).
 
+## Index compression
+
+| Item | Version | Licence | Use |
+|---|---|---|---|
+| flate2 (miniz_oxide backend, pure Rust) | 1.1.11 | MIT OR Apache-2.0 | Compresses the stored graph snapshot chunks (`KXZ1` marker, per-chunk raw DEFLATE, decoded in parallel). Already in the dependency tree through the document extractors. |
+

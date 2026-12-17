@@ -2763,6 +2763,7 @@ dependencies = [
 name = "kortex-storage"
 version = "0.1.6"
 dependencies = [
+ "flate2",
  "fs2",
  "kortex-core",
  "kortex-languages",

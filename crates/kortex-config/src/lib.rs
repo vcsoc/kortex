@@ -134,7 +134,7 @@ impl Default for Analysis {
             default_depth: 3,
             max_depth: 10,
             max_nodes: 500,
-            query_timeout_ms: 10000,
+            query_timeout_ms: 30000,
         }
     }
 }
@@ -378,10 +378,10 @@ impl Config {
             || self.analysis.max_nodes == 0
             || self.analysis.max_nodes > 10000
             || self.analysis.query_timeout_ms == 0
-            || self.analysis.query_timeout_ms > 60000
+            || self.analysis.query_timeout_ms > 600000
         {
             return Err(config_error(
-                "invalid analysis bounds (depth <=10, nodes <=10000, timeout <=60000)",
+                "invalid analysis bounds (depth <=10, nodes <=10000, timeout <=600000)",
             ));
         }
         validate_search(&self.search)?;
