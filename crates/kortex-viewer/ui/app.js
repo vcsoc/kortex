@@ -41,6 +41,7 @@ const LANG_STYLE = {
   rst: ["#c0c7d8", "rt"], asciidoc: ["#c0c7d8", "ad"], text: ["#8a94a8", "tx"], document: ["#d49a6a", "dc"], gdscript: ["#6ac2a0", "gd"], godot: ["#6ac2a0", "gt"],
 };
 function nodeStyle(d) {
+  if (d.t === "x") return {color: "#b9a6ff", glyph: "↗"};
   if (d.t === "d") return {color: colorOf((d.path || "").split("/")[0])};
   if (d.t === "f") { const l = LANG_STYLE[d.lang]; return {color: l ? l[0] : colorOf(d.lang), tag: l ? l[1] : ""}; }
   const k = KIND_STYLE[d.kind]; return {color: k ? k.c : colorOf(d.kind), glyph: k ? k.g : "•"};
@@ -111,8 +112,22 @@ function scheduleLinks() { clearTimeout(linkTimer); linkTimer = setTimeout(refre
 async function refreshLinks() {
   let r; try { r = await api("/api/links", {}, {ids:[...nodes.keys()]}); } catch (e) { relayout(); throw e; }
   // Cross-fade old and new links instead of swapping them, so nothing pops.
-  prevEdges = edges; prevAt = performance.now(); edges = r.edges.filter(e => nodes.has(e.a) && nodes.has(e.b)); edgesAt = prevAt; relayout(); draw(); note(); if (filterActive()) refreshActivity();
+  prevEdges = edges; prevAt = performance.now(); edges = r.edges.filter(e => nodes.has(e.a) && nodes.has(e.b)); await syncExternal(); edgesAt = prevAt; recomputeFocus(); relayout(); draw(); note(); if (filterActive()) refreshActivity();
 }
+// External layer: named outside things (packages, built-ins, test frameworks) with dotted links to them.
+async function syncExternal() {
+  if (!layers.external) { for (const id of [...nodes.keys()]) if (id.startsWith("x:")) nodes.delete(id); extCount = 0; return; }
+  const ids = [...nodes.entries()].filter(([id, n]) => !n.ghost && !id.startsWith("x:")).map(([id]) => id);
+  let r; try { r = await api("/api/external", {}, {ids}); } catch (e) { flash(String(e.message || e)); return; }
+  const keep = new Set(r.nodes.map(n => n.id));
+  for (const id of [...nodes.keys()]) if (id.startsWith("x:") && !keep.has(id)) nodes.delete(id);
+  const fresh = r.nodes.filter(n => !nodes.has(n.id));
+  if (fresh.length) { const anchor = r.edges.length ? nodes.get(r.edges[0].a) : null; addNodes(fresh, anchor ? {x: anchor.x, y: anchor.y, z: anchor.z || 0} : null, null); }
+  extCount = r.nodes.length;
+  edges = edges.concat(r.edges.filter(e => nodes.has(e.a) && nodes.has(e.b)));
+  syncLayerUI();
+}
+let extCount = 0;
 function note() { const shown = edges.filter(e => enabledKinds(e).length).length; $("note").textContent = nodes.size + " nodes · " + shown + " links drawn (resolved only) of " + META.files + " files / " + META.symbols + " symbols" + (act.on ? " · " + act.total + " of " + nodes.size + " shown items take part in the chosen relationships (many are inside a file, so they have no line)" : ""); }
 
 async function expand(id) {
@@ -129,8 +144,10 @@ async function expand(id) {
   nodes.set(id, ghost); ghost.hidden = true;
   if (r.total > r.shown) flash(r.shown + " of " + r.total + " shown — use search to reach the rest");
   if (sel === id) sel = null; side();
+  setFocus(id, r.nodes.map(c => c.id));
 }
 function collapse(id) {
+  clearFocus();
   const g = nodes.get(id); if (!g || !g.ghost) return;
   let x = 0, y = 0, z = 0, n = 0;
   for (const k of [...g.kids]) { const c = nodes.get(k); if (c) { x += c.x; y += c.y; z += c.z || 0; n++; } removeNode(k); }
@@ -217,6 +234,7 @@ function step(alpha) {
 // where it was to where it ends up, with new nodes growing out of their parent (or the centre).
 let layoutHeat = 0, fitAfterLayout = false;
 const layoutAnim = {t0: 0, dur: 650, on: false};
+const REDUCED_MOTION = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const easeOut = t => 1 - Math.pow(1 - t, 3);
 function relayout(opts) {
   opts = opts || {};
@@ -239,13 +257,14 @@ function relayout(opts) {
   layoutHeat = 0; void total;
   for (const n of live) { const f = from.get(n); n.fx = f.x; n.fy = f.y; n.fz = f.z; n.vx = n.vy = n.vz = 0; if (n.wait) { n.wait = false; n.born = now; } }
   layoutAnim.t0 = now; layoutAnim.on = true;
-  if (fitAfterLayout || opts.fit) { fitAfterLayout = false; fit(opts.snap ? undefined : true); }
+  if (focus.on && focus.fit && focus.set.size) { focus.fit = false; fitAfterLayout = false; fit(true, focus.set); }
+  else if (fitAfterLayout || opts.fit) { fitAfterLayout = false; fit(opts.snap ? undefined : true); }
   draw();
 }
 const animE = now => Math.min(1, (now - layoutAnim.t0) / layoutAnim.dur) === 1 ? 1 : easeOut(Math.min(1, (now - layoutAnim.t0) / layoutAnim.dur));
 function resize() { const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1; cv.width = Math.max(1, r.width * dpr); cv.height = Math.max(1, r.height * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); paint(); /* resizing clears the canvas: repaint in the same task */ }
-function fitTarget() {
-  const list = [...nodes.values()].filter(n => !n.ghost); if (!list.length) return null;
+function fitTarget(only) {
+  const list = [...nodes.entries()].filter(([id, n]) => !n.ghost && !n.wait && (!only || only.has(id))).map(([, n]) => n); if (!list.length) return null;
   const r = cv.getBoundingClientRect();
   if (mode3d) {
     let cx = 0, cy = 0, cz = 0; for (const a of list) { cx += a.x; cy += a.y; cz += a.z; }
@@ -259,8 +278,8 @@ function fitTarget() {
   return {k, x:-((x0 + x1) / 2) * k, y:-((y0 + y1) / 2) * k, pivot:{...pivot}};
 }
 // Frame everything. `animate` eases the camera there instead of snapping.
-function fit(animate) {
-  const to = fitTarget(); if (!to) return;
+function fit(animate, only) {
+  const to = fitTarget(only) || (only ? fitTarget() : null); if (!to) return;
   cancelAnimationFrame(camAnim);
   if (animate !== true) { cam.k = to.k; cam.x = to.x; cam.y = to.y; pivot = to.pivot; draw(); return; }
   const from = {k:cam.k, x:cam.x, y:cam.y, p:{...pivot}}, t0 = performance.now(), lerp = (a, b, e) => a + (b - a) * e;
@@ -289,6 +308,30 @@ function project() {
   }
   return {min, max};
 }
+// ---- focus: after opening a folder/file, only what it contains and links to stays bright ----
+const focus = {on: false, root: null, kids: new Set(), set: new Set(), fit: false};
+function recomputeFocus() {
+  if (!focus.on) return;
+  const set = new Set(focus.kids);
+  for (const e of edges) { if (!enabledKinds(e).length) continue; if (focus.kids.has(e.a)) set.add(e.b); if (focus.kids.has(e.b)) set.add(e.a); }
+  focus.set = set;
+}
+function setFocus(root, kids) {
+  focus.on = true; focus.root = root; focus.kids = new Set(kids); focus.fit = true; recomputeFocus();
+  const nm = (nodes.get(root) && nodes.get(root).d.name) || root; $("focusChip").firstChild.textContent = "Focused on " + nm + " · ";
+  $("focusChip").classList.remove("hidden"); draw();
+}
+function clearFocus() { if (!focus.on) return; focus.on = false; focus.set = new Set(); focus.kids = new Set(); $("focusChip").classList.add("hidden"); draw(); }
+// ---- layers: 1 code, 2 documentation, 3 external (dotted links to named outside things) ----
+const layers = {code: true, docs: true, external: false};
+const DOC_LANGS = new Set(["markdown", "rst", "asciidoc", "text", "document", "html"]), DOC_SYMBOLS = new Set(["doc_section", "doc_requirement"]);
+function layerOf(d) {
+  if (d.t === "x") return "external";
+  if (d.t === "s") return DOC_SYMBOLS.has(d.kind) ? "docs" : "code";
+  if (d.t === "f") return DOC_LANGS.has(d.lang) ? "docs" : "code";
+  return null; // folders belong to every layer
+}
+const hiddenNode = nd => { const l = layerOf(nd.d); return l !== null && !layers[l]; };
 // ---- relationship filter emphasis: items that take part in a chosen kind stand out, the rest fade ----
 const act = {on: false, counts: {}, top: {}, seq: 0, timer: 0, total: 0};
 const filterActive = () => !!META && enabled.size > 0 && META.edge_kinds.some(k => enabled.has(k) !== !DOC_KINDS.has(k));
@@ -306,7 +349,7 @@ function refreshActivity() {
     } catch (e) { flash(String(e.message || e)); }
   }, 120);
 }
-function enabledKinds(e) { return e.kinds.filter(k => enabled.has(META.edge_kinds[k[0]])); }
+function enabledKinds(e) { return e.kinds.filter(k => { const n = META.edge_kinds[k[0]]; return enabled.has(n) && (e.ext ? layers.external : DOC_KINDS.has(n) ? layers.docs : layers.code); }); }
 function paint() {
   const r = cv.getBoundingClientRect(); ctx.clearRect(0, 0, r.width, r.height);
   const zoomText = "Zoom " + Math.round(cam.k * 100) + "%"; if (zoomText !== lastZoom) { lastZoom = zoomText; $("zoom").textContent = zoomText; }
@@ -322,25 +365,34 @@ function paint() {
   const drawEdges = (list, mult, allowGhost) => {
     if (mult <= 0.01) return;
     for (const e of list) {
-      const a = nodes.get(e.a), b = nodes.get(e.b); if (!a || !b || a.wait || b.wait || ((a.ghost || b.ghost) && !allowGhost)) continue;
+      const a = nodes.get(e.a), b = nodes.get(e.b); if (!a || !b || a.wait || b.wait || hiddenNode(a) || hiddenNode(b) || ((a.ghost || b.ghost) && !allowGhost)) continue;
       const ks = enabledKinds(e); if (!ks.length) continue;
       const hot = sel && (e.a === sel || e.b === sel), count = ks.reduce((t, k) => t + k[1], 0);
-      ctx.globalAlpha = (sel && !hot ? 0.05 : hot ? 0.95 : e.inferred ? 0.22 : 0.4) * ((fade(a) + fade(b)) / 2) * mult * Math.min(born(a), born(b));
+      ctx.globalAlpha = (sel && !hot ? 0.05 : hot ? 0.95 : focus.on && !(focus.set.has(e.a) && focus.set.has(e.b)) ? 0.03 : e.inferred ? 0.22 : 0.4) * ((fade(a) + fade(b)) / 2) * mult * Math.min(born(a), born(b));
       ctx.strokeStyle = ecol(META.edge_kinds[ks[0][0]]); ctx.lineWidth = Math.min(5, 1 + Math.log2(count) * 0.6) * (mode3d ? (a.ps + b.ps) / 2 : 1);
-      ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke();
+      if (e.ext) ctx.setLineDash([2, 5]); ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke(); if (e.ext) ctx.setLineDash([]);
+      if (hot && !REDUCED_MOTION) { // dots slide along the lines at the selected item, in the direction of the relationship (source to target)
+        animating = true; const seed = (hash(e.a + e.b) % 100) / 100, L = Math.hypot(b.px - a.px, b.py - a.py) || 1, dots = L > 260 ? 3 : 2, col = ctx.strokeStyle, ga = ctx.globalAlpha;
+        for (let i = 0; i < dots; i++) {
+          const t = ((now / 1600) + seed + i / dots) % 1, x = a.px + (b.px - a.px) * t, y = a.py + (b.py - a.py) * t, pulse = Math.sin(t * Math.PI);
+          ctx.globalAlpha = Math.min(1, ga) * (0.35 + 0.65 * pulse); ctx.fillStyle = "#fff"; ctx.shadowColor = col; ctx.shadowBlur = 8;
+          ctx.beginPath(); ctx.arc(x, y, (1.6 + 1.6 * pulse) * (mode3d ? (a.ps + b.ps) / 2 : 1), 0, 6.283); ctx.fill(); ctx.shadowBlur = 0;
+        }
+        ctx.globalAlpha = ga; ctx.strokeStyle = col;
+      }
     }
   };
   const t = clamp01((now - edgesAt) / 180);
   if (t < 1) { animating = true; drawEdges(prevEdges, 1 - t, true); }
   drawEdges(edges, t, false);
   ctx.lineWidth = 1;
-  const order = [...nodes.entries()].filter(([, n]) => !n.ghost && !n.wait);
+  const order = [...nodes.entries()].filter(([, n]) => !n.ghost && !n.wait && !hiddenNode(n));
   if (layoutAnim.on) animating = true;
   if (mode3d) order.sort((p, q) => q[1].pd - p[1].pd); // far to near (stable for equal depths)
   ctx.textAlign = "center";
   for (const [id, nd] of order) {
     const x = nd.px, y = nd.py; if (x < -40 || y < -40 || x > r.width + 40 || y > r.height + 40) continue;
-    const hl = act.on && act.top[id], dim = (sel && !nbr.has(id)) || (act.on && !hl && id !== sel && !matches.has(id)), rad = Math.max(2.5, nd.r * Math.min(1.5, Math.max(0.55, cam.k)) * nd.ps), st = nodeStyle(nd.d), b = born(nd);
+    const hl = act.on && act.top[id], dim = (sel && !nbr.has(id)) || (focus.on && !focus.set.has(id) && id !== sel) || (act.on && !hl && id !== sel && !matches.has(id)), rad = Math.max(2.5, nd.r * Math.min(1.5, Math.max(0.55, cam.k)) * nd.ps), st = nodeStyle(nd.d), b = born(nd);
     if (b < 1) animating = true;
     nd.pr = rad;
     ctx.globalAlpha = (dim ? 0.12 : 1) * fade(nd) * b; ctx.fillStyle = st.color;
@@ -349,8 +401,9 @@ function paint() {
       ctx.beginPath(); ctx.arc(x, y, rad * (nd.d.t === "s" ? 1 : 1.45) + 4, 0, 6.283); ctx.stroke(); ctx.restore();
     }
     const picked = id === sel || matches.has(id);
-    if (nd.d.t === "s") {
+    if (nd.d.t === "s" || nd.d.t === "x") {
       ctx.beginPath(); ctx.arc(x, y, rad, 0, 6.283); ctx.fill();
+      if (nd.d.t === "x") { ctx.save(); ctx.setLineDash([2, 3]); ctx.strokeStyle = "#d6caff"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, rad + 3, 0, 6.283); ctx.stroke(); ctx.restore(); }
       if (picked) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1; }
       if (rad >= 5 && st.glyph) { ctx.fillStyle = "#0d1017"; ctx.font = "bold " + Math.round(rad * 1.15) + "px system-ui"; ctx.fillText(st.glyph, x, y + rad * 0.4); }
     } else {
@@ -367,7 +420,7 @@ function paint() {
     }
     ctx.textAlign = "left";
     const lab = mode3d ? clamp01((fade(nd) - 0.35) / 0.25) : 1; // fades out with distance instead of popping
-    const wanted = !dim && (nd.d.t === "d" || hl || id === sel || id === hover || matches.has(id) || nbr.has(id) || cam.k > 1.4 || nodes.size < 60);
+    const wanted = !dim && (nd.d.t === "d" || nd.d.t === "x" || hl || id === sel || id === hover || matches.has(id) || nbr.has(id) || cam.k > 1.4 || nodes.size < 60);
     if (wanted && lab > 0.02) { ctx.globalAlpha = Math.max(0.5, fade(nd)) * lab * b; ctx.fillStyle = "#dfe5f1"; ctx.font = Math.round(11 * (mode3d ? Math.min(1.4, Math.max(0.8, nd.ps)) : 1)) + "px system-ui"; ctx.fillText(nd.d.name, x + rad * 1.25 + 3, y + 4); }
     ctx.textAlign = "center";
   }
@@ -377,7 +430,7 @@ function paint() {
 function pick(px, py) {
   let best = null, bd = 1e9, bz = 1e9;
   for (const [id, nd] of nodes) {
-    if (nd.ghost || nd.wait || nd.px === undefined) continue;
+    if (nd.ghost || nd.wait || nd.px === undefined || hiddenNode(nd)) continue;
     const dx = nd.px - px, dy = nd.py - py, d = dx * dx + dy * dy, rr = Math.max(7, (nd.pr || nd.r) + 3);
     // Among overlapping hits prefer the nearest to the camera in 3D, the closest centre in 2D.
     if (d < rr * rr && (mode3d ? nd.pd < bz : d < bd)) { bd = d; bz = nd.pd; best = id; }
@@ -389,7 +442,7 @@ function el(tag, text, cls) { const e = document.createElement(tag); if (text !=
 function btn(label, fn) { const b = el("button", label); b.onclick = fn; return b; }
 async function select(id, keepTab) {
   sel = id; draw(); side(); if (id && !keepTab) showTab("details");
-  if (!id) return;
+  if (!id || id.startsWith("x:")) return;
   try { const d = await api("/api/node", {id, source:"1"}); detailFor = {id, d}; if (sel === id) side(d); if (sel === id) resultInfoRefresh(id); } catch (e) { flash(String(e.message || e)); }
 }
 function side(detail) {
@@ -397,6 +450,15 @@ function side(detail) {
   if (!sel || !nodes.has(sel)) { s.append(el("div", "Start from the modules shown, double-click (or Expand) to open one, search to jump anywhere. Folder icons are folders, file icons are files and circles are symbols (the ? button at the bottom right of the graph explains the icons, letters and colours).", "k")); return; }
   if (!detail && detailFor.id === sel) detail = detailFor.d;
   const nd = nodes.get(sel), d = nd.d;
+  if (d.t === "x") {
+    s.append(el("h2", d.name)); s.append(el("div", "External layer · " + d.group + " · outside this repository", "k"));
+    s.append(el("h3", "Used by")); const ul = el("ul");
+    for (const e of edges.filter(e => e.b === sel).sort((p, q) => q.n - p.n).slice(0, 60)) {
+      const o = nodes.get(e.a); if (!o) continue; const li = el("li", (o.d.qn || o.d.name || o.d.path) + "  " + e.kinds.map(k => META.edge_kinds[k[0]] + " " + k[1]).join(", "));
+      li.style.cursor = "pointer"; li.onclick = () => goTo(e.a); ul.append(li);
+    }
+    s.append(ul); return;
+  }
   s.append(el("h2", d.t === "s" ? d.qn || d.name : d.path || d.name));
   s.append(el("div", d.t === "d" ? d.files + " files · " + d.symbols + " symbols" : d.t === "f" ? d.lang + " · " + d.symbols + " symbols" : d.kind + " · " + d.lang + " · " + d.path + ":" + d.line, "k"));
   const row = el("div", undefined, "row");
@@ -532,7 +594,7 @@ function infoBlock(info, d, withActions) {
 }
 // ---- wiring ----
 $("fit").onclick = () => fit(true);
-async function resetGraph() { glideId = null; nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); closeRadial(); const st = await api("/api/start"); fitAfterLayout = true; addNodes(st.nodes, null, null); side(); draw(); }
+async function resetGraph() { glideId = null; clearFocus(); nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); closeRadial(); const st = await api("/api/start"); fitAfterLayout = true; addNodes(st.nodes, null, null); side(); draw(); }
 $("reset").onclick = async () => { $("q").value = ""; searchSeq++; searchActive = false; openResult = null; $("results").replaceChildren(); await resetGraph(); };
 let drag = null;
 cv.oncontextmenu = e => e.preventDefault();
@@ -562,7 +624,7 @@ window.onmouseup = e => {
   if (e.button === 0) {
     if (id) { select(id); return; }
     const ed = pickEdge(px, py); if (ed) { goTo(ed.other); return; }
-    select(null);
+    select(null); clearFocus();
   } else if (e.button === 2) { if (id) openRadial(id, e.clientX - r.left, e.clientY - r.top); else closeRadial(); }
 };
 cv.ondblclick = e => { const r = cv.getBoundingClientRect(), id = pick(e.clientX - r.left, e.clientY - r.top); if (id) { const nd = nodes.get(id); if (nd.ghost) collapse(id); else expand(id); } };
@@ -644,6 +706,7 @@ $("mode3d").onclick = () => setMode3d(!mode3d);
 $("spin").onclick = () => { spin = !spin; $("spin").classList.toggle("on", spin); if (spin) requestAnimationFrame(spinLoop); };
 function setDocs(on) {
   for (const k of DOC_KINDS) setPill(k, on);
+  if (on) layers.docs = true; syncLayerUI();
   $("docs").classList.toggle("on", on); filtersChanged();
 }
 $("docs").onclick = () => setDocs(![...DOC_KINDS].some(k => enabled.has(k)));
@@ -748,6 +811,9 @@ const GLYPH = {
 };
 function radialItems(id) {
   const nd = nodes.get(id), d = nd.d, items = [], par = nd.parent && nodes.get(nd.parent);
+  if (d.t === "x") return [
+    {g: "details", label: "Used by", run: () => select(id)}, {g: "focus", label: "Focus", run: () => { select(id, true); glideTo(id, 0.7); }},
+    {g: "name", label: "Copy name", run: () => copyText(d.name)}, {g: "hide", label: "Hide layer", run: () => setLayer("external", false)}];
   const abs = async () => { try { const x = await api("/api/node", {id}); return (x.info && (x.info.absolute_path || x.info.path)) || d.path || ""; } catch (e) { return d.path || ""; } };
   if (d.t === "d") items.push({g: "folder", label: "Open folder", run: () => expand(id)});
   if (d.t === "f") items.push({g: "file", label: "Show symbols", run: () => expand(id)});
@@ -792,12 +858,52 @@ function openRadial(id, x, y) {
 }
 // Closes on any click elsewhere (graph, panel, toolbar, window) and on Escape.
 window.addEventListener("mousedown", e => { if (!$("radial").contains(e.target)) closeRadial(); }, true);
-window.addEventListener("keydown", e => { if (e.key === "Escape") closeRadial(); });
+window.addEventListener("keydown", e => { if (e.key === "Escape") { closeRadial(); if (document.activeElement !== $("q")) clearFocus(); } });
 window.addEventListener("blur", closeRadial);
 
 // ---- legend pop-out: the ? button toggles it; any click elsewhere, Esc or the button again closes it ----
-function setLegend(open) { $("legendPop").classList.toggle("hidden", !open); $("helpBtn").setAttribute("aria-expanded", String(open)); }
+function setLegend(open) { if (open && typeof setLayerPop === "function") setLayerPop(false); $("legendPop").classList.toggle("hidden", !open); $("helpBtn").setAttribute("aria-expanded", String(open)); }
 $("helpBtn").onclick = e => { e.stopPropagation(); setLegend($("legendPop").classList.contains("hidden")); };
 window.addEventListener("mousedown", e => { if (!$("legendPop").classList.contains("hidden") && !$("legendPop").contains(e.target) && e.target !== $("helpBtn")) setLegend(false); }, true);
 window.addEventListener("keydown", e => { if (e.key === "Escape") setLegend(false); });
 window.addEventListener("blur", () => setLegend(false));
+
+// ---- layer picker (bottom-left): slides up; closes on the button, a click on the graph or anywhere else, or Esc ----
+let docKindsWere = false;
+const LAYER_INFO = [
+  {id: "code", name: "Layer 1 · Code", color: "#6aa9ff", text: "Files, symbols and the calls, imports, reads and writes between them."},
+  {id: "docs", name: "Layer 2 · Documentation", color: "#ff9f6a", text: "Documents, requirements and the links from them to code."},
+  {id: "external", name: "Layer 3 · External", color: "#b9a6ff", text: "Dotted lines to the packages, built-ins and test frameworks your code reaches outside the repository.", dashed: true},
+];
+function buildLayerRows() {
+  const box = $("layerRows"); box.replaceChildren();
+  for (const L of LAYER_INFO) {
+    const row = el("label", undefined, "layer"), cb = el("input"); cb.type = "checkbox"; cb.dataset.layer = L.id; cb.checked = layers[L.id];
+    cb.onchange = () => setLayer(L.id, cb.checked);
+    const sw = el("span", undefined, "sw" + (L.dashed ? " dot" : "")); if (L.dashed) sw.style.color = L.color; else sw.style.background = L.color;
+    const t = el("div"); t.append(el("b", L.name), el("small", L.text)); const cnt = el("small", "", "count"); cnt.dataset.count = L.id; t.append(cnt);
+    row.append(cb, sw, t); box.append(row);
+  }
+}
+function syncLayerUI() {
+  for (const cb of document.querySelectorAll("#layerRows input")) cb.checked = layers[cb.dataset.layer];
+  const c = document.querySelector('[data-count="external"]'); if (c) c.textContent = layers.external ? extCount + " external things shown" : "";
+}
+function setLayer(id, on) {
+  layers[id] = on;
+  if (id === "docs") { // documentation links come back the way they were when the layer was switched off
+    if (!on) { docKindsWere = [...DOC_KINDS].some(k => enabled.has(k)); for (const k of DOC_KINDS) setPill(k, false); $("docs").classList.remove("on"); filtersChanged(); }
+    else if (docKindsWere) setDocs(true);
+  }
+  if (id === "external") { if (on) scheduleLinks(); else { for (const k of [...nodes.keys()]) if (k.startsWith("x:")) nodes.delete(k); edges = edges.filter(e => !e.ext); extCount = 0; if (sel && sel.startsWith("x:")) { sel = null; side(); } } }
+  if (sel && nodes.has(sel) && hiddenNode(nodes.get(sel))) { sel = null; side(); }
+  syncLayerUI(); draw(); note();
+}
+function setLayerPop(open) { $("layerPop").classList.toggle("hidden", !open); $("layerBtn").setAttribute("aria-expanded", String(open)); if (open) setLegend(false); }
+$("layerBtn").onclick = e => { e.stopPropagation(); setLayerPop($("layerPop").classList.contains("hidden")); };
+window.addEventListener("mousedown", e => { if (!$("layerPop").classList.contains("hidden") && !$("layerPop").contains(e.target) && e.target !== $("layerBtn") && !$("layerBtn").contains(e.target)) setLayerPop(false); }, true);
+window.addEventListener("keydown", e => { if (e.key === "Escape") setLayerPop(false); });
+window.addEventListener("blur", () => setLayerPop(false));
+buildLayerRows();
+
+$("focusChip").onclick = clearFocus;

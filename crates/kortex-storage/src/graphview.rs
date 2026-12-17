@@ -77,7 +77,12 @@ pub struct GraphView {
     link_cache: RefCell<LinkCache>,
     /// Per relationship kind: how many resolved edges touch each file (inside the file or across files).
     activity: RefCell<HashMap<String, Vec<u32>>>,
+    /// Per file: what it reaches outside the repository (label, kind index, count); loaded on first use.
+    externals: RefCell<Option<FileExternals>>,
 }
+
+/// File index -> (label, kind index, count) for what the file reaches outside the repository.
+type FileExternals = HashMap<u32, Vec<(String, u32, u32)>>;
 
 #[derive(Default)]
 struct LinkCache {
@@ -296,6 +301,7 @@ impl GraphView {
             file_edges,
             link_cache: RefCell::default(),
             activity: RefCell::default(),
+            externals: RefCell::default(),
         })
     }
     pub fn generation(&self) -> &str {
@@ -999,6 +1005,152 @@ impl GraphView {
         Ok(json!({"first":start + 1,"lines":lines}))
     }
     /// Relationships among the visible nodes, aggregated onto each endpoint's visible representative.
+    fn load_externals(&self) -> Result<()> {
+        if self.externals.borrow().is_some() {
+            return Ok(());
+        }
+        let table: bool = self
+            .store
+            .conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='graph_external')", [], |r| r.get(0))
+            .map_err(db_error)?;
+        let stored: bool = table
+            && self
+                .store
+                .conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM graph_external WHERE generation_id=?1)",
+                    [&self.generation],
+                    |r| r.get(0),
+                )
+                .map_err(db_error)?;
+        let sql = if stored {
+            "SELECT file_path,kind,label,n FROM graph_external WHERE generation_id=?1"
+        } else {
+            crate::overview::EXTERNAL_SQL // older index: derive from the edges (once, then cached)
+        };
+        let mut stmt = self.store.conn.prepare(sql).map_err(db_error)?;
+        let rows = stmt
+            .query_map([&self.generation], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            })
+            .map_err(db_error)?;
+        let mut map: HashMap<u32, Vec<(String, u32, u32)>> = HashMap::new();
+        for row in rows {
+            let (path, kind, label, n) = row.map_err(db_error)?;
+            if let (Some(&f), Some(&k)) = (self.file_ix.get(&path), self.kind_ix.get(&kind)) {
+                map.entry(f)
+                    .or_default()
+                    .push((label, k, n.clamp(0, u32::MAX as i64) as u32));
+            }
+        }
+        *self.externals.borrow_mut() = Some(map);
+        Ok(())
+    }
+
+    /// The "external" layer: for the shown nodes, dotted links to named outside things (packages,
+    /// built-ins, test frameworks). Capped to the busiest 40 so the picture stays readable.
+    pub fn external_layer(&self, ids: &[String]) -> Result<Value> {
+        self.load_externals()?;
+        let guard = self.externals.borrow();
+        let map = guard.as_ref().expect("loaded");
+        // (shown node, label) -> kind -> count
+        let mut agg: HashMap<(String, String), HashMap<u32, u64>> = HashMap::new();
+        let add_file =
+            |rep: &str, f: u32, agg: &mut HashMap<(String, String), HashMap<u32, u64>>| {
+                for (label, k, n) in map.get(&f).into_iter().flatten() {
+                    *agg.entry((rep.to_owned(), label.clone()))
+                        .or_default()
+                        .entry(*k)
+                        .or_default() += u64::from(*n);
+                }
+            };
+        for id in ids.iter().take(4000) {
+            match self.by_id(id) {
+                Some(('f', p)) => {
+                    if let Some(&f) = self.file_ix.get(p) {
+                        add_file(id, f, &mut agg);
+                    }
+                }
+                Some(('d', p)) => {
+                    if let Some(d) = self.dir_of(p) {
+                        for f in 0..self.files.len() as u32 {
+                            if self.in_dir(f, d) {
+                                add_file(id, f, &mut agg);
+                            }
+                        }
+                    }
+                }
+                Some(('s', sid)) => {
+                    let mut stmt = self
+                        .store
+                        .conn
+                        .prepare_cached("SELECT kind, json_extract(data_json,'$.evidence') FROM edges INDEXED BY idx_edges_source WHERE generation_id=?1 AND source_id=?2 AND resolution='external' LIMIT 300")
+                        .map_err(db_error)?;
+                    let rows = stmt
+                        .query_map(params![self.generation, sid], |r| {
+                            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+                        })
+                        .map_err(db_error)?;
+                    for row in rows {
+                        let (kind, ev) = row.map_err(db_error)?;
+                        let label = ev
+                            .as_deref()
+                            .and_then(|e| e.split_once("(external: "))
+                            .map(|(_, t)| t.trim_end_matches(')').to_owned());
+                        if let (Some(label), Some(&k)) = (label, self.kind_ix.get(&kind)) {
+                            *agg.entry((id.clone(), label))
+                                .or_default()
+                                .entry(k)
+                                .or_default() += 1;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut totals: HashMap<&str, u64> = HashMap::new();
+        for ((_, label), kinds) in &agg {
+            *totals.entry(label.as_str()).or_default() += kinds.values().sum::<u64>();
+        }
+        let mut top: Vec<(&str, u64)> = totals.into_iter().collect();
+        top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        top.truncate(40);
+        let keep: HashMap<&str, u64> = top.iter().copied().collect();
+        let nodes: Vec<Value> = top
+            .iter()
+            .map(|(label, n)| {
+                let (group, name) = label
+                    .rsplit_once(' ')
+                    .map_or(("external", *label), |(g, n)| (g, n));
+                json!({"id": format!("x:{label}"), "t": "x", "name": name, "group": group, "n": n})
+            })
+            .collect();
+        let mut edges: Vec<Value> = vec![];
+        for ((rep, label), kinds) in &agg {
+            if !keep.contains_key(label.as_str()) {
+                continue;
+            }
+            let mut kinds: Vec<_> = kinds.iter().collect();
+            kinds.sort_by(|x, y| y.1.cmp(x.1).then(x.0.cmp(y.0)));
+            let n: u64 = kinds.iter().map(|k| *k.1).sum();
+            edges.push(json!({"a": rep, "b": format!("x:{label}"), "n": n, "inferred": false, "ext": true, "kinds": kinds.iter().take(5).map(|(k, c)| json!([k, c])).collect::<Vec<_>>()}));
+        }
+        edges.sort_by(|a, b| {
+            b["n"]
+                .as_u64()
+                .cmp(&a["n"].as_u64())
+                .then(a["a"].as_str().cmp(&b["a"].as_str()))
+                .then(a["b"].as_str().cmp(&b["b"].as_str()))
+        });
+        Ok(json!({"nodes": nodes, "edges": edges}))
+    }
+
     /// Edges of one kind touching each file. The overview projection only keeps edges that cross
     /// files, but most READS/WRITES stay inside one file, so this reads the real edges (once per
     /// kind, then cached).
@@ -1320,6 +1472,19 @@ pub fn route(
                 })
                 .unwrap_or_default();
             view.links(&ids)
+        }
+        ("POST", "/api/external") => {
+            let v: Value = serde_json::from_slice(body)
+                .map_err(|e| Error::new("INVALID_INPUT", e.to_string(), 2))?;
+            let ids: Vec<String> = v["ids"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|s| s.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            view.external_layer(&ids)
         }
         ("POST", "/api/activity") => {
             let v: Value = serde_json::from_slice(body)

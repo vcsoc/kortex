@@ -65,6 +65,62 @@ try {
   });
   check("graph loads without a visible force-layout scramble", calm.waiting === 0 && !calm.anim && calm.idleSteps === 0, JSON.stringify(calm));
   check("nodes glide smoothly (no single-frame jumps)", calm.maxJump < 90, "max per-frame move " + calm.maxJump + " world units");
+  // ---- layers: code / documentation / external ----
+  const lb = await page.evaluate(() => { const b = document.getElementById("layerBtn").getBoundingClientRect(), s = document.getElementById("stage").getBoundingClientRect(); return {left: b.left - s.left, bottom: s.bottom - b.bottom, closed: document.getElementById("layerPop").classList.contains("hidden")}; });
+  check("layer button sits in the bottom-left corner of the graph", lb.left < 30 && lb.bottom < 30 && lb.closed, JSON.stringify(lb));
+  await page.click("#layerBtn"); await page.waitForTimeout(300);
+  check("layer picker slides up with three layers", await page.evaluate(() => !document.getElementById("layerPop").classList.contains("hidden") && document.querySelectorAll("#layerRows input").length === 3));
+  await page.click("#layerBtn"); await page.waitForTimeout(100);
+  check("the layer button closes it", await page.evaluate(() => document.getElementById("layerPop").classList.contains("hidden")));
+  for (const [name, click] of [["the graph", () => page.mouse.click(300, 300)], ["the side panel", () => page.mouse.click(1300, 500)], ["the toolbar", () => page.mouse.click(700, 22)]]) {
+    await page.click("#layerBtn"); await click(); await page.waitForTimeout(100);
+    check("clicking " + name + " closes the layer picker", await page.evaluate(() => document.getElementById("layerPop").classList.contains("hidden")));
+  }
+  await page.click("#layerBtn"); await page.keyboard.press("Escape"); await page.waitForTimeout(100);
+  check("Esc closes the layer picker", await page.evaluate(() => document.getElementById("layerPop").classList.contains("hidden")));
+  // documentation layer off hides documentation files; on brings them back
+  const docCount = () => page.evaluate(() => [...nodes.values()].filter(n => !n.ghost && !n.wait && n.d.t === "f" && !hiddenNode(n) && DOC_LANGS.has(n.d.lang)).length);
+  const docsBefore = await docCount();
+  await page.evaluate(() => setLayer("docs", false)); await page.waitForTimeout(200);
+  check("turning the documentation layer off hides documentation files", docsBefore > 0 ? (await docCount()) === 0 : true, "visible before: " + docsBefore);
+  await page.evaluate(() => setLayer("docs", true)); await page.waitForTimeout(200);
+  check("turning it back on shows them again", (await docCount()) === docsBefore);
+  await page.evaluate(() => setLayer("code", false)); await page.waitForTimeout(200);
+  check("turning the code layer off hides code lines", await page.evaluate(() => edges.filter(e => !e.ext && enabledKinds(e).some(k => !DOC_KINDS.has(META.edge_kinds[k[0]]))).length === 0));
+  await page.evaluate(() => setLayer("code", true)); await page.waitForTimeout(200);
+  // external layer: dotted links to named outside things
+  const t1 = Date.now();
+  await page.evaluate(async () => { const f = [...nodes.keys()].filter(k => k.startsWith("f:") && !nodes.get(k).ghost).slice(0, 1); setLayer("external", true); });
+  await page.waitForFunction(() => [...nodes.keys()].some(k => k.startsWith("x:")), null, {timeout: 60000}).catch(() => {});
+  await page.waitForTimeout(1500);
+  const ext = await page.evaluate(() => ({nodes: [...nodes.keys()].filter(k => k.startsWith("x:")).length, edges: edges.filter(e => e.ext).length, labelled: [...nodes.entries()].filter(([k]) => k.startsWith("x:")).every(([, n]) => n.d.name && n.d.group), waiting: [...nodes.values()].filter(n => n.wait).length}));
+  console.log("  external layer took " + (Date.now() - t1) + " ms", JSON.stringify(ext));
+  check("external layer adds named external nodes with dotted links", ext.nodes > 0 && ext.edges >= ext.nodes && ext.labelled && ext.waiting === 0, JSON.stringify(ext));
+  await page.evaluate(() => setLayer("external", false)); await page.waitForTimeout(200);
+  check("turning the external layer off removes them", await page.evaluate(() => ![...nodes.keys()].some(k => k.startsWith("x:")) && !edges.some(e => e.ext)));
+  // ---- focus after opening a folder; flowing dots on the selected item's lines ----
+  await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1800);
+  const fdir = await page.evaluate(() => [...nodes.entries()].find(([, n]) => n.d.t === "d" && !n.ghost && n.d.files > 3)?.[0]);
+  if (fdir) {
+    await page.evaluate(async id => { await expand(id); }, fdir); await page.waitForTimeout(2500);
+    const f = await page.evaluate(() => { const live = [...nodes.entries()].filter(([, n]) => !n.ghost && !n.wait); return {on: focus.on, chip: !document.getElementById("focusChip").classList.contains("hidden"), kids: focus.kids.size, related: focus.set.size, total: live.length, faded: live.filter(([id]) => !focus.set.has(id)).length}; });
+    check("opening a folder focuses on its contents and what links to them", f.on && f.chip && f.kids > 0 && f.related >= f.kids && f.faded > 0 && f.related < f.total, JSON.stringify(f));
+    const inView = await page.evaluate(() => [...focus.set].every(id => { const n = nodes.get(id), r = cv.getBoundingClientRect(); return !n || n.ghost || (n.px > -20 && n.py > -20 && n.px < r.width + 20 && n.py < r.height + 20); }));
+    check("the camera frames the focused items", inView);
+    await page.click("#focusChip"); await page.waitForTimeout(150);
+    check("Show all clears the focus", await page.evaluate(() => !focus.on && document.getElementById("focusChip").classList.contains("hidden")));
+    await page.evaluate(async id => { await expand(id); }, fdir).catch(() => {}); await page.waitForTimeout(300);
+  }
+  const dots = await page.evaluate(async () => {
+    const id = [...nodes.entries()].find(([k, n]) => !n.ghost && edges.some(e => (e.a === k || e.b === k) && enabledKinds(e).length))?.[0]; if (!id) return null;
+    await select(id); let paints = 0, arcs = 0; const o = paint, oa = CanvasRenderingContext2D.prototype.arc;
+    paint = function () { paints++; return o(); }; CanvasRenderingContext2D.prototype.arc = function (...a) { arcs++; return oa.apply(this, a); };
+    await new Promise(r => setTimeout(r, 700)); paint = o; CanvasRenderingContext2D.prototype.arc = oa; await select(null);
+    return {paints, arcs};
+  });
+  check("lines at the selected item animate (sliding dots)", !!dots && dots.paints > 15, JSON.stringify(dots));
+  const idle = await page.evaluate(async () => { let paints = 0; const o = paint; paint = function () { paints++; return o(); }; await new Promise(r => setTimeout(r, 600)); paint = o; return paints; });
+  check("nothing animates when nothing is selected", idle <= 2, idle + " paints");
   // ---- legend pop-out ----
   check("legend is no longer in the right panel", await page.evaluate(() => !document.getElementById("panel").contains(document.getElementById("legendBody"))));
   const hb = await page.evaluate(() => { const b = document.getElementById("helpBtn").getBoundingClientRect(), s = document.getElementById("stage").getBoundingClientRect(); return {right: s.right - b.right, bottom: s.bottom - b.bottom, text: document.getElementById("helpBtn").textContent, hidden: document.getElementById("legendPop").classList.contains("hidden")}; });

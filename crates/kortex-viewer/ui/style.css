@@ -128,3 +128,19 @@ button.on{background:#1f3b66;border-color:var(--acc)}
 #legendPop .lhead{font-weight:700;margin-bottom:6px}
 /* ---- relationship highlight ---- */
 #filterNote{color:var(--mute);font-size:12px;margin-left:8px;white-space:nowrap}
+
+/* ---- layer picker (bottom-left of the graph) ---- */
+#layerBtn{position:absolute;left:14px;bottom:14px;z-index:30;width:36px;height:36px;border-radius:9px;padding:0;display:inline-flex;align-items:center;justify-content:center;background:#161c28;color:var(--fg);border:1px solid var(--line);box-shadow:0 4px 14px #0009}
+#layerBtn:hover,#layerBtn[aria-expanded=true]{border-color:var(--acc);color:#fff;background:#1d2840}
+#layerPop{position:absolute;left:14px;bottom:60px;z-index:29;width:min(300px,calc(100% - 28px));background:#0f131cf5;border:1px solid var(--line);border-radius:12px;padding:10px 12px 8px;box-shadow:0 10px 30px #000b;transform-origin:bottom left;animation:layerUp .2s cubic-bezier(.2,.9,.3,1.1)}
+@keyframes layerUp{from{opacity:0;transform:translateY(26px) scale(.96)}to{opacity:1;transform:none}}
+#layerPop .lhead{font-weight:700;margin-bottom:6px}
+.layer{display:flex;gap:10px;align-items:flex-start;padding:8px 6px;border-radius:8px;cursor:pointer}
+.layer:hover{background:#1a2232}
+.layer input{margin-top:3px;accent-color:var(--acc)}
+.layer .sw{flex:none;width:14px;height:14px;border-radius:4px;margin-top:2px}
+.layer .sw.dot{border:2px dashed currentColor;background:none;border-radius:50%}
+.layer b{display:block}.layer small{color:var(--mute);display:block;line-height:1.35}
+
+#focusChip{position:absolute;left:14px;top:12px;z-index:20;background:#161c28ee;border:1px solid var(--acc);border-radius:16px;padding:4px 12px;font-size:12px;color:var(--fg)}
+#focusChip b{color:var(--acc);font-weight:600}

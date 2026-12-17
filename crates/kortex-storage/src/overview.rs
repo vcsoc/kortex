@@ -12,15 +12,25 @@ use rusqlite::{Connection, OptionalExtension, params};
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS graph_overview_meta(generation_id TEXT PRIMARY KEY REFERENCES generations(id) ON DELETE CASCADE,files INTEGER NOT NULL,file_edges INTEGER NOT NULL,kinds_json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS graph_file(generation_id TEXT NOT NULL REFERENCES generations(id) ON DELETE CASCADE,path TEXT NOT NULL,language TEXT,symbols INTEGER NOT NULL,PRIMARY KEY(generation_id,path)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS graph_external(generation_id TEXT NOT NULL REFERENCES generations(id) ON DELETE CASCADE,file_path TEXT NOT NULL,kind TEXT NOT NULL,label TEXT NOT NULL,n INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_graph_external_gen ON graph_external(generation_id);
 CREATE TABLE IF NOT EXISTS graph_file_edge(generation_id TEXT NOT NULL REFERENCES generations(id) ON DELETE CASCADE,src TEXT NOT NULL,dst TEXT NOT NULL,kind TEXT NOT NULL,n INTEGER NOT NULL,inferred INTEGER NOT NULL,PRIMARY KEY(generation_id,src,dst,kind)) WITHOUT ROWID;
 ";
+/// Calls/references that provably leave the repository, per file, labelled with what they reach
+/// (`package react`, `builtin type Array`, ...). The label is read from the edge's evidence text.
+pub(crate) const EXTERNAL_SQL: &str = "SELECT s.file_path AS file_path, e.kind AS kind, rtrim(substr(e.ev, instr(e.ev,'(external: ')+11), ')') AS label, count(*) AS n FROM (SELECT source_id, kind, json_extract(data_json,'$.evidence') AS ev FROM edges WHERE generation_id=?1 AND resolution='external') e JOIN nodes s ON s.generation_id=?1 AND s.id=e.source_id WHERE s.file_path IS NOT NULL AND instr(e.ev,'(external: ')>0 GROUP BY s.file_path,e.kind,label";
 /// Relationship kinds that carry no dependency information for a picture of the graph.
 pub const STRUCTURAL_KINDS: &str = "'DECLARES','CONTAINS','DEPENDS_ON','EXPORTS'";
 
 /// Build the projection for one committed-or-building generation. Idempotent per generation.
 pub(crate) fn write(conn: &Connection, generation: &str) -> Result<()> {
     conn.execute_batch(SCHEMA).map_err(db_error)?;
-    for table in ["graph_file", "graph_file_edge", "graph_overview_meta"] {
+    for table in [
+        "graph_file",
+        "graph_file_edge",
+        "graph_external",
+        "graph_overview_meta",
+    ] {
         conn.execute(
             &format!("DELETE FROM {table} WHERE generation_id=?1"),
             [generation],
@@ -35,6 +45,11 @@ pub(crate) fn write(conn: &Connection, generation: &str) -> Result<()> {
         &format!("INSERT INTO graph_file_edge(generation_id,src,dst,kind,n,inferred) SELECT ?1,s.file_path,t.file_path,e.kind,count(*),sum(e.resolution='inferred') FROM edges e JOIN nodes s ON s.generation_id=e.generation_id AND s.id=e.source_id JOIN nodes t ON t.generation_id=e.generation_id AND t.id=e.target_id WHERE e.generation_id=?1 AND e.target_id IS NOT NULL AND e.resolution IN ('exact','inferred') AND e.kind NOT IN ({STRUCTURAL_KINDS}) AND s.file_path IS NOT NULL AND t.file_path IS NOT NULL AND s.file_path<>t.file_path GROUP BY s.file_path,t.file_path,e.kind"),
         [generation],
     ).map_err(db_error)?;
+    conn.execute(
+        &format!("INSERT INTO graph_external(generation_id,file_path,kind,label,n) SELECT ?1,file_path,kind,label,n FROM ({EXTERNAL_SQL})"),
+        [generation],
+    )
+    .map_err(db_error)?;
     let kinds: Vec<String> = {
         let mut stmt = conn
             .prepare(&format!("SELECT DISTINCT kind FROM edges WHERE generation_id=?1 AND kind NOT IN ({STRUCTURAL_KINDS}) ORDER BY kind"))
