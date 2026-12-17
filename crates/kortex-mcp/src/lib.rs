@@ -86,7 +86,9 @@ pub fn catalog() -> Vec<Value> {
 fn tool(operation: &str) -> Tool {
     let description = match operation {
         "list_repos" => "List local registered repositories and index freshness.",
-        "query" => "Rank exact names, paths, and FTS5 keyword evidence; paginated.",
+        "query" => {
+            "Rank exact names, paths, and FTS5 keyword evidence; paginated. data.layers also groups matches by meaning: determined (words, stems, concepts, linked docs, with reasons) and meaning (embedded model, similarity)."
+        }
         "context" => {
             "Get indexed declaration, owner, callers, callees, and directly calling tests."
         }

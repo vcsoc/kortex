@@ -126,7 +126,7 @@ pub fn input_schema(operation: &str) -> Value {
         }
         "query" => {
             add(
-                json!({"text":string(),"limit":{"type":"integer","minimum":1,"maximum":500},"cursor":nullable(string()),"language":string(),"kind":string(),"path_prefix":{"type":"string","maxLength":4096}}),
+                json!({"text":string(),"limit":{"type":"integer","minimum":1,"maximum":500},"cursor":nullable(string()),"language":string(),"kind":string(),"path_prefix":{"type":"string","maxLength":4096},"meaning":{"type":"boolean"}}),
             );
             required.push("text");
         }
@@ -287,7 +287,7 @@ pub fn response_schema(operation: &str) -> Value {
             &["items"],
         ),
         "query" => object(
-            json!({"items":array(object(json!({"symbol":reference("symbol"),"score":{"type":"number"},"why_matched":array(string())}),&["symbol","score","why_matched"])),"retrieval":object(json!({"algorithm":{"const":"weighted_rrf_v1"},"model_fingerprint":string(),"model_id":string(),"model_revision":string(),"candidates_examined":{"type":"integer","minimum":0,"maximum":10000},"experimental":{"const":true},"pretrained_quality_accepted":{"const":false}}),&["algorithm","model_fingerprint","model_id","model_revision","candidates_examined","experimental","pretrained_quality_accepted"])}),
+            json!({"items":array(object(json!({"symbol":reference("symbol"),"score":{"type":"number"},"why_matched":array(string())}),&["symbol","score","why_matched"])),"layers":{"type":"object"},"retrieval":object(json!({"algorithm":{"const":"weighted_rrf_v1"},"model_fingerprint":string(),"model_id":string(),"model_revision":string(),"candidates_examined":{"type":"integer","minimum":0,"maximum":10000},"experimental":{"const":true},"pretrained_quality_accepted":{"const":false}}),&["algorithm","model_fingerprint","model_id","model_revision","candidates_examined","experimental","pretrained_quality_accepted"])}),
             &["items"],
         ),
         "status" => object(

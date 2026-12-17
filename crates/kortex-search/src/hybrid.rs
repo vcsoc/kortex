@@ -118,6 +118,25 @@ pub fn read_manifest(path: &Path, checksum: &str) -> Result<LocalModelManifest> 
     }
     serde_json::from_slice(&bytes).map_err(|e| Error::new("INVALID_LOCAL_MODEL", e.to_string(), 2))
 }
+/// Identity of a model compiled into the program (no file artifacts to re-hash at run time).
+pub(crate) fn embedded_identity(manifest: LocalModelManifest) -> Result<VerifiedModel> {
+    let fingerprint = id(&[
+        &manifest.schema_version,
+        &manifest.model_id,
+        &manifest.revision,
+        &manifest.architecture,
+        &manifest.model.blake3,
+        &manifest.tokenizer.blake3,
+        &manifest.config.blake3,
+        &manifest.dimensions.to_string(),
+        &manifest.max_tokens.to_string(),
+        &manifest.pooling,
+    ]);
+    Ok(VerifiedModel {
+        manifest,
+        fingerprint,
+    })
+}
 /// Verifies bytes, not architecture support or legal approval; inference adapters must
 /// revalidate/check the same bytes at load to prevent artifact replacement races.
 pub fn verify_model(manifest: LocalModelManifest) -> Result<VerifiedModel> {

@@ -8,6 +8,8 @@ license-file.workspace = true
 
 [features]
 default = []
+# The MiniLM model compiled into Kortex (about 45 MB): what powers search by meaning.
+bundled-model = ["local-embeddings"]
 local-embeddings = ["dep:tract-onnx", "dep:safetensors", "dep:unicode-normalization", "dep:unicode-general-category"]
 
 [dependencies]

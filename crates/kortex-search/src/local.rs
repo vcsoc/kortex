@@ -120,15 +120,49 @@ impl NativeBert {
             dimensions,
         })
     }
-}
-impl LocalEmbedder for NativeBert {
-    fn model(&self) -> &VerifiedModel {
-        &self.identity
+    /// Load a model whose three artifacts are compiled into the program. Bytes are checked
+    /// against the manifest's BLAKE3 digests, so a mismatch is a build error caught by tests.
+    pub fn from_bytes(
+        manifest: LocalModelManifest,
+        config_bytes: &[u8],
+        tokenizer_bytes: &[u8],
+        weights: &[u8],
+    ) -> Result<Self> {
+        for (artifact, bytes) in [
+            (&manifest.config, config_bytes),
+            (&manifest.tokenizer, tokenizer_bytes),
+            (&manifest.model, weights),
+        ] {
+            if hash(bytes) != artifact.blake3 {
+                return Err(invalid("embedded model artifact digest mismatch"));
+            }
+        }
+        let identity = crate::hybrid::embedded_identity(manifest)?;
+        let manifest = identity.manifest();
+        let config: BertConfig = serde_json::from_slice(config_bytes).map_err(invalid)?;
+        if config.model_type != "bert"
+            || config.hidden_size != manifest.dimensions
+            || config.hidden_act != "gelu"
+            || manifest.max_tokens > config.max_position_embeddings
+        {
+            return Err(invalid(
+                "embedded BERT configuration disagrees with manifest",
+            ));
+        }
+        let tokenizer =
+            BertTokenizer::load(tokenizer_bytes, config.vocab_size, config.pad_token_id)?;
+        let encoder = Encoder::load(weights, &config, manifest.max_tokens)?;
+        let dimensions = config.hidden_size;
+        Ok(Self {
+            identity,
+            encoder,
+            tokenizer,
+            dimensions,
+        })
     }
-    fn cache_namespace(&self) -> &str {
-        "kortex-bert-f32-tract-0.23.10-wordpiece-v1"
-    }
-    fn embed(&mut self, text: &str) -> Result<Vec<f32>> {
+    /// Embed without exclusive access: the encoder and tokenizer are immutable, so one loaded
+    /// model can serve several threads at once.
+    pub fn embed_shared(&self, text: &str) -> Result<Vec<f32>> {
         if text.trim().is_empty() || text.len() > 65536 {
             return Err(invalid("embedding text must be nonempty and <=64 KiB"));
         }
@@ -154,6 +188,17 @@ impl LocalEmbedder for NativeBert {
             return Err(inference("encoder returned a nonfinite or zero embedding"));
         }
         Ok(vector.into_iter().map(|v| (v / norm) as f32).collect())
+    }
+}
+impl LocalEmbedder for NativeBert {
+    fn model(&self) -> &VerifiedModel {
+        &self.identity
+    }
+    fn cache_namespace(&self) -> &str {
+        "kortex-bert-f32-tract-0.23.10-wordpiece-v1"
+    }
+    fn embed(&mut self, text: &str) -> Result<Vec<f32>> {
+        self.embed_shared(text)
     }
 }
 #[cfg(test)]

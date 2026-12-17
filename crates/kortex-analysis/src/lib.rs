@@ -6,6 +6,7 @@ mod execution;
 mod intelligence;
 #[cfg(test)]
 mod intelligence_tests;
+pub mod meaning;
 mod read_service;
 mod rules;
 mod test_map;
@@ -624,6 +625,20 @@ impl Service {
                     next_cursor = Some(contracts::cursor(self, operation, args, offset + limit));
                 }
                 let mut data = json!({"items":hits});
+                // Two layers beside the ranked list: "determined" (words, stems, concepts, linked
+                // documents, each with its reason) and "meaning" (the embedded model). Never fails the query.
+                if args.get("meaning").and_then(Value::as_bool) != Some(false) {
+                    data["layers"] = match self.store.search_layers(
+                        string(args, "text")?,
+                        limit.min(20),
+                        Some(meaning::shared_embedder()),
+                    ) {
+                        Ok(layers) => layers,
+                        Err(error) => {
+                            json!({"determined":[],"meaning":[],"notes":[format!("meaning search unavailable: {error}")]})
+                        }
+                    };
+                }
                 if let Some((retrieval, partial)) = retrieval {
                     data["retrieval"] = retrieval;
                     data["partial"] = json!(partial);

@@ -49,18 +49,28 @@ impl Graph<'_> {
             .tensors
             .tensor(&format!("{}{name}", self.prefix))
             .map_err(invalid)?;
-        if tensor.dtype() != Dtype::F32 || tensor.shape() != shape {
+        if !matches!(tensor.dtype(), Dtype::F32 | Dtype::F16) || tensor.shape() != shape {
             return Err(invalid(format!(
-                "expected F32 weight {name} with shape {shape:?}"
+                "expected F32 or F16 weight {name} with shape {shape:?}"
             )));
         }
-        let values: Vec<f32> = tensor
-            .data()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| f32::from_le_bytes(*b))
-            .collect();
+        let values: Vec<f32> = if tensor.dtype() == Dtype::F16 {
+            tensor
+                .data()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| half_to_f32(u16::from_le_bytes(*b)))
+                .collect()
+        } else {
+            tensor
+                .data()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect()
+        };
         if values.iter().any(|v| !v.is_finite()) {
             return Err(invalid("nonfinite model weight"));
         }
@@ -101,6 +111,24 @@ impl Graph<'_> {
         let scaled = self.op("Mul", &[&normalized, &weight], vec![]);
         Ok(self.op("Add", &[&scaled, &bias], vec![]))
     }
+}
+/// IEEE 754 binary16 to binary32 (exact; subnormals, infinities and NaN preserved).
+fn half_to_f32(h: u16) -> f32 {
+    let sign = u32::from(h >> 15) << 31;
+    let exp = u32::from((h >> 10) & 0x1f);
+    let frac = u32::from(h & 0x3ff);
+    let bits = match (exp, frac) {
+        (0, 0) => sign,
+        (0, f) => {
+            // Subnormal half: normalise into an f32.
+            let shift = f.leading_zeros() - 21;
+            sign | ((113 - shift) << 23) | (((f << shift) & 0x3ff) << 13)
+        }
+        (0x1f, 0) => sign | 0x7f80_0000,
+        (0x1f, f) => sign | 0x7f80_0000 | (f << 13),
+        (e, f) => sign | ((e + 112) << 23) | (f << 13),
+    };
+    f32::from_bits(bits)
 }
 fn int_attr(name: &str, value: i64) -> AttributeProto {
     AttributeProto {

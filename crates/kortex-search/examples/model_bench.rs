@@ -26,8 +26,11 @@ fn main() {
         revision: "bench".into(),
         license: "bench".into(),
         architecture: "bert".into(),
-        model: artifact(&dir, "model.safetensors"),
-        tokenizer: artifact(&dir, "vocab.txt"),
+        model: artifact(
+            &dir,
+            &std::env::var("MODEL_FILE").unwrap_or("model.safetensors".into()),
+        ),
+        tokenizer: artifact(&dir, "tokenizer.json"),
         config: artifact(&dir, "config.json"),
         dimensions: 384,
         max_tokens,

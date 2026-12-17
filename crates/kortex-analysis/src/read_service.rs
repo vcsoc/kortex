@@ -359,7 +359,17 @@ impl ReadService {
             execution::finish(&context, operation, args, execution::ResponseParts {
                 started, freshness, indexed_partial, truncated: false,
                 next_cursor: more.then(|| context.cursor(operation, args, offset + limit)),
-                data: json!({"items":items}),
+                data: {
+                    let mut data = json!({"items":items});
+                    // Layers beside the ranked list (first page only): determined and meaning.
+                    if offset == 0 && args.get("meaning").and_then(Value::as_bool) != Some(false) {
+                        data["layers"] = match store.search_layers(string(args, "text")?, limit.min(20), Some(crate::meaning::shared_embedder())) {
+                            Ok(layers) => layers,
+                            Err(error) => json!({"determined":[],"meaning":[],"notes":[format!("meaning search unavailable: {error}")]}),
+                        };
+                    }
+                    data
+                },
             }, &control).map(Some)
         })?;
         match response {

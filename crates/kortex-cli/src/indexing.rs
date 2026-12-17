@@ -67,6 +67,21 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
             strict_limits: args.strict_limits,
         },
     )?;
+    // Search by meaning: cards, the deterministic term index and vectors from the embedded model.
+    // Derived data, cached by text hash, so re-indexing only embeds what changed.
+    let meaning = if r.committed && !args.no_meaning {
+        match ensure_meaning(&root, &config, human) {
+            Ok(v) => v,
+            Err(error) => {
+                if human {
+                    eprintln!("Meaning index not built: {error}");
+                }
+                json!({"error": error.to_string()})
+            }
+        }
+    } else {
+        Value::Null
+    };
     let diagnostics = r.snapshot.diagnostics.len()
         + r.snapshot
             .files
@@ -116,6 +131,12 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
         if args.verify {
             println!("Verified      file inventory and source hashes");
         }
+        if meaning["vectors"].is_number() {
+            println!(
+                "Meaning       {} cards, {} vectors ({} embedded now, {}s)",
+                meaning["cards"], meaning["vectors"], meaning["embedded_now"], meaning["seconds"]
+            );
+        }
         println!("Diagnostics   {diagnostics}");
         for d in s
             .diagnostics
@@ -139,7 +160,7 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
         );
     }
     Ok(
-        json!({"schema_version":"1.0","repo_id":r.snapshot.repo_id,"generation_id":r.snapshot.generation_id,"committed":r.committed,"files":r.snapshot.files.len(),"symbols":r.snapshot.symbols().count(),"edges":r.snapshot.edges.len(),"call_resolution":call_resolution(&r.snapshot),"parsed":r.parsed,"reused":r.reused,"skipped_files":r.skipped,"partial":r.skipped > 0,"diagnostic_count":diagnostics,"diagnostics":r.snapshot.diagnostics}),
+        json!({"schema_version":"1.0","repo_id":r.snapshot.repo_id,"generation_id":r.snapshot.generation_id,"committed":r.committed,"files":r.snapshot.files.len(),"symbols":r.snapshot.symbols().count(),"edges":r.snapshot.edges.len(),"call_resolution":call_resolution(&r.snapshot),"meaning":meaning,"parsed":r.parsed,"reused":r.reused,"skipped_files":r.skipped,"partial":r.skipped > 0,"diagnostic_count":diagnostics,"diagnostics":r.snapshot.diagnostics}),
     )
 }
 pub(crate) fn run(
@@ -196,4 +217,16 @@ pub(crate) fn call_resolution(snapshot: &kortex_core::Snapshot) -> serde_json::V
         out[k] = serde_json::json!(counts.get(k).copied().unwrap_or(0));
     }
     out
+}
+
+/// Build or complete the meaning index, reporting progress on stderr for people.
+pub(crate) fn ensure_meaning(root: &Path, config: &Config, human: bool) -> Result<Value> {
+    let mut last = 0usize;
+    let mut progress = |done: usize, total: usize| {
+        if human && total > 0 && (done == 0 || done == total || done >= last + 2000) {
+            last = done;
+            eprintln!("Meaning index: embedding {done}/{total} ...");
+        }
+    };
+    kortex_analysis::meaning::build_meaning(root, config, &mut progress)
 }

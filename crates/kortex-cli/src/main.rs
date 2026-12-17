@@ -81,6 +81,9 @@ struct IndexArgs {
     exclude: Vec<String>,
     #[arg(long, value_delimiter = ',')]
     languages: Vec<String>,
+    /// Do not build the search-by-meaning index (the embedded model is not run).
+    #[arg(long)]
+    no_meaning: bool,
 }
 #[derive(Subcommand)]
 enum Command {
@@ -139,6 +142,9 @@ enum Command {
         kind: Option<String>,
         #[arg(long)]
         path_prefix: Option<String>,
+        /// Skip the meaning layer and the determined concept layer (names and paths only).
+        #[arg(long)]
+        no_meaning: bool,
     },
     Context {
         symbol: String,
@@ -403,6 +409,21 @@ fn run(cli: Cli) -> Result<()> {
                     "Added the graph overview to this index ({:.1}s, one time).",
                     started.elapsed().as_secs_f64()
                 );
+            }
+            // Search by meaning needs its index (one time for indexes made before it existed).
+            if let Ok(config) = kortex_config::Config::load(&root, cli.config.as_deref()) {
+                if let Ok(effective) = config.resolved_root(&root) {
+                    if !kortex_analysis::meaning::meaning_complete(&effective, &config)
+                        .unwrap_or(true)
+                    {
+                        eprintln!(
+                            "Building the search-by-meaning index for this project (one time)..."
+                        );
+                        if let Err(error) = indexing::ensure_meaning(&effective, &config, true) {
+                            eprintln!("Meaning index not built: {error}");
+                        }
+                    }
+                }
             }
             // The desktop app is the primary explorer. If it is not installed or cannot start
             // (no WebKitGTK/WebView2, no display), fall back to the same view in a browser.
@@ -696,6 +717,7 @@ fn run(cli: Cli) -> Result<()> {
                     language,
                     kind,
                     path_prefix,
+                    no_meaning,
                 } => {
                     if cursor
                         .as_ref()
@@ -708,6 +730,9 @@ fn run(cli: Cli) -> Result<()> {
                         ));
                     }
                     let mut args = json!({"text":text,"limit":limit});
+                    if no_meaning {
+                        args["meaning"] = json!(false);
+                    }
                     for (key, value) in [
                         ("cursor", cursor),
                         ("language", language),

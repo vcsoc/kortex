@@ -4,6 +4,7 @@ pub mod experimental;
 pub mod graphview;
 pub mod location;
 mod maintenance;
+pub mod meaning;
 mod overview;
 pub use overview::STRUCTURAL_KINDS;
 mod publication;

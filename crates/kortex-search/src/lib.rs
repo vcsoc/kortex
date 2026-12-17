@@ -1,4 +1,6 @@
 //! Stable lexical/FTS5 retrieval; exact names outrank incidental matches.
+#[cfg(feature = "bundled-model")]
+pub mod bundled;
 pub mod hybrid;
 #[cfg(feature = "local-embeddings")]
 pub mod local;

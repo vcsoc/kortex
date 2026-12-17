@@ -39,6 +39,54 @@ pub(crate) fn summary(value: &Value) -> Option<String> {
                     location(&hit["symbol"])
                 ));
             }
+            if data["layers"].is_object() {
+                for (key, title) in [
+                    (
+                        "determined",
+                        "Determined (words, stems, concepts, documents)",
+                    ),
+                    ("meaning", "Meaning (embedded model)"),
+                ] {
+                    let items = data["layers"][key].as_array().cloned().unwrap_or_default();
+                    if items.is_empty() {
+                        continue;
+                    }
+                    lines.push(String::new());
+                    lines.push(format!("{title}: {}", items.len()));
+                    for item in items {
+                        let place = match item["line"].as_i64() {
+                            Some(line) => format!("{}:{line}", text(&item["path"])),
+                            None => text(&item["path"]).to_string(),
+                        };
+                        let detail = if key == "meaning" {
+                            format!("similarity {}", item["similarity"])
+                        } else {
+                            item["why"]
+                                .as_array()
+                                .map(|w| {
+                                    w.iter()
+                                        .filter_map(|x| x.as_str())
+                                        .take(2)
+                                        .collect::<Vec<_>>()
+                                        .join("; ")
+                                })
+                                .unwrap_or_default()
+                        };
+                        lines.push(format!(
+                            "  {} {}  ({place})  {detail}",
+                            text(&item["kind"]),
+                            if item["qualified_name"].is_string() {
+                                text(&item["qualified_name"])
+                            } else {
+                                text(&item["name"])
+                            }
+                        ));
+                    }
+                }
+                for note in data["layers"]["notes"].as_array().into_iter().flatten() {
+                    lines.push(format!("note: {}", text(note)));
+                }
+            }
         }
         "context" => {
             lines.push(format!(
