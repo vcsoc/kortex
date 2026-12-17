@@ -15,7 +15,20 @@ let cam = {x:0,y:0,k:1}, enabled = new Set(), heat = 0, linkTimer = 0, busyCount
 // 3D: a true spatial layout (z is part of the force simulation) viewed through a yaw/pitch camera.
 let mode3d = false, spin = false, rot = {yaw:0.7, pitch:-0.38}, pivot = {x:0, y:0, z:0};
 const DOC_KINDS = new Set(["DOCUMENTS","SPECIFIES","MENTIONS","LINKS_TO","CONFIGURES","SATISFIES","VERIFIES"]);
-const checkboxes = new Map();
+const pills = new Map();
+let projectTitle = "";
+// The project name lives in the window's title bar (native in the desktop app, the tab in a browser).
+function setProjectTitle(name) {
+  projectTitle = name; document.title = "Kortex / Graph explorer" + (name ? " · " + name : "");
+  if (TAURI) TAURI("set_title", {title: document.title}).catch(() => {});
+}
+function showTab(name) {
+  for (const [tab, pane] of [["details", "side"], ["explore", "explore"]]) {
+    const on = tab === name; $("tab-" + tab).classList.toggle("on", on); $("tab-" + tab).setAttribute("aria-selected", String(on)); $(pane).classList.toggle("hidden", !on);
+  }
+}
+$("tab-details").onclick = () => showTab("details");
+$("tab-explore").onclick = () => showTab("explore");
 const cv = $("c"), ctx = cv.getContext("2d");
 
 // One protocol, two transports: Tauri IPC in the desktop app, same-origin fetch in the browser.
@@ -221,7 +234,7 @@ function pick(px, py) {
 function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
 function btn(label, fn) { const b = el("button", label); b.onclick = fn; return b; }
 async function select(id) {
-  sel = id; draw(); side();
+  sel = id; draw(); side(); if (id) showTab("details");
   if (!id) return;
   try { const d = await api("/api/node", {id, source:"1"}); detailFor = {id, d}; if (sel === id) side(d); } catch (e) { flash(String(e.message || e)); }
 }
@@ -261,15 +274,15 @@ let searchTimer = 0;
 $("q").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 200); };
 async function runSearch() {
   const q = $("q").value.trim(); matches = new Set();
-  if (!q) { draw(); side(); return; }
+  if (!q) { $("results").replaceChildren(); draw(); return; }
   const r = await api("/api/search", {q});
   for (const n of r.nodes) if (nodes.has(n.id)) matches.add(n.id);
-  const s = $("side"); s.replaceChildren(); s.append(el("h2", r.total + " matches" + (r.total > r.nodes.length ? " (best " + r.nodes.length + ")" : "")));
+  showTab("explore"); const s = $("results"); s.replaceChildren(); s.append(el("h2", r.total + " matches" + (r.total > r.nodes.length ? " (best " + r.nodes.length + ")" : "")));
   const ul = el("ul");
   for (const n of r.nodes) { const li = el("li", (n.t === "s" ? n.kind + " " + (n.qn || n.name) : n.path) + (n.t === "s" ? "  " + n.path + ":" + n.line : "")); li.onclick = () => reveal(n.id, n); ul.append(li); }
   s.append(ul); draw();
 }
-$("q").onkeydown = e => { if (e.key === "Enter") { const first = document.querySelector("#side li"); if (first) first.click(); } };
+$("q").onkeydown = e => { if (e.key === "Enter") { const first = document.querySelector("#results li"); if (first) first.click(); } };
 // ---- wiring ----
 $("fit").onclick = fit;
 $("reset").onclick = async () => { nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); const st = await api("/api/start"); addNodes(st.nodes, null, null); setTimeout(fit, 700); side(); };
@@ -299,7 +312,7 @@ cv.addEventListener("wheel", e => {
   const px = e.clientX - r.left - r.width / 2, py = e.clientY - r.top - r.height / 2; cam.x = px - (px - cam.x) * f; cam.y = py - (py - cam.y) * f; cam.k = Math.max(0.02, Math.min(30, cam.k * f)); draw();
 }, {passive:false});
 window.onresize = resize;
-window.onkeydown = e => { if (e.key === "Escape") select(null); else if (e.key === "/" && document.activeElement !== $("q")) { e.preventDefault(); $("q").focus(); } else if (e.key === "3" && document.activeElement !== $("q")) setMode3d(!mode3d); };
+window.onkeydown = e => { if (e.key === "Escape") select(null); else if (e.key === "/" && document.activeElement !== $("q")) { e.preventDefault(); showTab("explore"); $("q").focus(); } else if (e.key === "3" && document.activeElement !== $("q")) setMode3d(!mode3d); };
 
 // ---- 3D toggle, auto-rotate, documentation links ----
 function setMode3d(on) {
@@ -315,7 +328,7 @@ function spinLoop() { if (!mode3d || !spin) return; if (!drag) { rot.yaw += 0.00
 $("mode3d").onclick = () => setMode3d(!mode3d);
 $("spin").onclick = () => { spin = !spin; $("spin").classList.toggle("on", spin); if (spin) requestAnimationFrame(spinLoop); };
 function setDocs(on) {
-  for (const k of DOC_KINDS) { if (!checkboxes.has(k)) continue; checkboxes.get(k).checked = on; on ? enabled.add(k) : enabled.delete(k); }
+  for (const k of DOC_KINDS) setPill(k, on);
   $("docs").classList.toggle("on", on); draw(); note();
 }
 $("docs").onclick = () => setDocs(![...DOC_KINDS].some(k => enabled.has(k)));
@@ -329,7 +342,7 @@ setInterval(async () => {
 }, 15000);
 async function load(repo) {
   REPO = repo; $("picker").style.display = "none"; $("banner").style.display = "none";
-  nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); $("kinds").replaceChildren(); enabled = new Set();
+  nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); $("kinds").replaceChildren(); enabled = new Set(); $("results").replaceChildren();
   try {
     const t0 = performance.now();
     // One round trip for the first screen: metadata, starter nodes and the links between them.
@@ -338,7 +351,7 @@ async function load(repo) {
     window.__KORTEX_OPEN__ = null;
     const first = injected || await api("/api/open");
     META = first.meta; currentGeneration = META.generation;
-    $("title").textContent = "Kortex · " + META.name;
+    setProjectTitle(META.name);
     $("meta").textContent = META.files + " files · " + META.symbols + " symbols · " + META.relationships + " relationships · generation " + META.generation.slice(0, 8);
     // Code relationships first; documentation links are one click away (they can outnumber code
     // links between top-level folders and would otherwise bury them).
@@ -352,18 +365,18 @@ async function load(repo) {
     // Measured from navigation start, so it includes the page's own startup, not just data.
     const took = Math.round(performance.now());
     $("meta").textContent += " · first view " + took + " ms";
-    document.title = "Kortex · " + META.name + " (first view " + took + " ms)";
     report("first view since page start", took);
     requestAnimationFrame(() => requestAnimationFrame(() => report("first paint after load start", performance.now() - t0)));
-  } catch (e) { $("side").textContent = "Cannot load graph: " + (e.message || e); }
+  } catch (e) { showTab("details"); $("side").textContent = "Cannot load graph: " + (e.message || e); }
 }
-// Relationship filter checkboxes for the current META and `enabled` set.
+// Relationship filters as colour pills: click to toggle a kind on or off.
+function setPill(k, on) { const p = pills.get(k); if (!p) return; p.classList.toggle("on", on); p.setAttribute("aria-pressed", String(on)); on ? enabled.add(k) : enabled.delete(k); }
 function buildKindControls() {
-  $("kinds").replaceChildren(); checkboxes.clear();
+  $("kinds").replaceChildren(); pills.clear();
   for (const k of META.edge_kinds) {
-    const l = el("label"), cb = document.createElement("input"), sw = el("i"); cb.type = "checkbox"; cb.checked = enabled.has(k); sw.style.background = ecol(k);
-    cb.onchange = () => { cb.checked ? enabled.add(k) : enabled.delete(k); $("docs").classList.toggle("on", [...DOC_KINDS].some(x => enabled.has(x))); draw(); note(); };
-    checkboxes.set(k, cb); l.append(cb, sw, document.createTextNode(k)); $("kinds").append(l);
+    const p = el("button", k, "pill"); p.type = "button"; p.style.setProperty("--c", ecol(k)); p.title = "Show or hide " + k + " relationships";
+    p.onclick = () => { setPill(k, !enabled.has(k)); $("docs").classList.toggle("on", [...DOC_KINDS].some(x => enabled.has(x))); draw(); note(); };
+    pills.set(k, p); $("kinds").append(p); setPill(k, enabled.has(k));
   }
   $("docs").classList.toggle("on", [...DOC_KINDS].some(x => enabled.has(x)));
 }

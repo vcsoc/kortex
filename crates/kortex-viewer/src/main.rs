@@ -27,6 +27,12 @@ fn timing(label: String, ms: f64) {
 
 /// The window is created hidden so WebKit's one-time canvas start-up happens off-screen; the page
 /// asks for it once the first frame is drawn.
+/// The page owns the project name; it shows up in the native title bar.
+#[tauri::command]
+fn set_title(window: tauri::WebviewWindow, title: String) {
+    let _ = window.set_title(&title);
+}
+
 #[tauri::command]
 fn show_window(window: tauri::WebviewWindow) {
     let _ = window.show();
@@ -133,7 +139,7 @@ fn main() {
                 std::env::var_os("KORTEX_VIEWER_TIMING").is_some()
             );
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("Kortex  /  Graph explorer")
+                .title("Kortex / Graph explorer")
                 .inner_size(1340.0, 860.0)
                 .min_inner_size(760.0, 520.0)
                 .initialization_script(script)
@@ -149,7 +155,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![projects, api, timing, show_window])
+        .invoke_handler(tauri::generate_handler![projects, api, timing, show_window, set_title])
         .run(tauri::generate_context!())
         .expect("Kortex desktop startup failed");
 }

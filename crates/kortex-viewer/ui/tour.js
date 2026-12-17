@@ -166,7 +166,7 @@ const $tour = $("tour"), $spot = $("tour-spot"), $card = $("tour-card");
 
 function saveRealState() {
   tour.saved = {nodes, replaced, added, edges, sel, matches, cam: {...cam}, META, enabled: new Set(enabled), mode3d, rot: {...rot}, pivot: {...pivot}, spin, REPO,
-    currentGeneration, title: $("title").textContent, meta: $("meta").textContent, note: $("note").textContent, detailFor, heat, search: $("q").value, banner: $("banner").style.display};
+    currentGeneration, title: projectTitle, meta: $("meta").textContent, note: $("note").textContent, detailFor, heat, search: $("q").value, banner: $("banner").style.display};
 }
 function setDemoScene() {
   DEMO_ACTIVE(true);
@@ -176,7 +176,7 @@ function setDemoScene() {
   META = {name: "demo-shop (tutorial)", generation: "demo0000", files: DEMO_MODEL.files.length, symbols: DEMO_MODEL.syms.size, relationships: DEMO_MODEL.links.length, edge_kinds: DEMO_KINDS};
   enabled = new Set(DEMO_KINDS.filter(k => !DOC_KINDS.has(k)));
   buildKindControls();
-  $("title").textContent = "Kortex · demo-shop (tutorial)"; $("meta").textContent = DEMO_MODEL.files.length + " files · " + DEMO_MODEL.syms.size + " symbols · " + DEMO_MODEL.links.length + " relationships · demo data";
+  setProjectTitle("demo-shop (tutorial)"); $("meta").textContent = DEMO_MODEL.files.length + " files · " + DEMO_MODEL.syms.size + " symbols · " + DEMO_MODEL.links.length + " relationships · demo data";
   $("banner").style.display = "none";
 }
 function DEMO_ACTIVE(on) { DEMO = on; }
@@ -194,7 +194,7 @@ function restoreRealState() {
   nodes = s.nodes; replaced = s.replaced; added = s.added; edges = s.edges; sel = s.sel; matches = s.matches; cam = s.cam; META = s.META; enabled = s.enabled;
   mode3d = s.mode3d; rot = s.rot; pivot = s.pivot; spin = s.spin; REPO = s.REPO; currentGeneration = s.currentGeneration; detailFor = s.detailFor; heat = 0;
   $("mode3d").classList.toggle("on", mode3d); $("mode3d").setAttribute("aria-pressed", String(mode3d)); $("spin").classList.toggle("hidden", !mode3d); $("spin").classList.toggle("on", spin);
-  $("title").textContent = s.title; $("meta").textContent = s.meta; $("q").value = s.search; $("banner").style.display = s.banner;
+  setProjectTitle(s.title); $("meta").textContent = s.meta; $("q").value = s.search; $("banner").style.display = s.banner;
   if (META) buildKindControls();
   draw(); side(); note();
   if (spin) requestAnimationFrame(spinLoop);
@@ -202,18 +202,18 @@ function restoreRealState() {
 
 const STEPS = [
   {title: "Welcome to the Kortex graph explorer", target: null, text: "This tour uses a small demo project, so nothing here touches your real index. Kortex turns a codebase into a graph: folders, files and symbols are nodes, and their relationships (calls, imports, documentation links…) are the lines between them. Use Next and Previous to move through the steps, or End to leave at any time; your own view is restored exactly."},
-  {title: "The menu", target: "#menuBtn", text: "The ☰ menu holds this tutorial, your list of projects, reloading the index, reset and fit, the 2D/3D switch, the docs-links toggle and a list of keyboard shortcuts. The same actions are also available as buttons in the top bar."},
-  {title: "What you are looking at", target: "#meta", text: "The header summarises the loaded project: how many files, symbols and relationships were indexed, and which generation of the index you are viewing. If the index changes while the app is open, a banner offers to reload it. Large projects are never loaded whole; only the parts you open are fetched, which keeps the app fast and light on memory."},
+  {title: "The menu", target: "#menuBtn", text: "The ☰ menu holds this tutorial, your list of projects, reloading the index, reset and fit, the 2D/3D switch, the docs-links toggle and a list of keyboard shortcuts. The same actions are also available as buttons in the top bar and in the Explore tab."},
+  {title: "What you are looking at", target: "#meta", text: "The Explore tab of the right-hand panel summarises the loaded project (the project name is in the window title): how many files, symbols and relationships were indexed, and which generation of the index you are viewing. If the index changes while the app is open, a banner offers to reload it. Large projects are never loaded whole; only the parts you open are fetched, which keeps the app fast and light on memory."},
   {title: "The starting view", target: "#stage", text: "The graph starts at the top of the project. Squares are folders, circles are files and symbols, and colour tells them apart (folders by top-level area, files by language, symbols by kind). Lines are relationships between whatever is visible; a line between two folders summarises every relationship between the things inside them. Drag the background to pan and scroll to zoom."},
   {title: "Open a folder", target: "#stage", text: "Double-click a folder to replace it with its contents. Here we have just opened src, which reveals its sub-folders, and the lines re-route to the new nodes. Double-click an opened group (or use Collapse in the side panel) to fold it back up.", enter: async () => { await expand("d:src"); await demoSettle(); }},
   {title: "Show a file's symbols", target: "#stage", text: "Open further and you reach files, then the functions and classes inside them. Here src/api/orders.ts was opened to show createOrder and listOrders. Only a screenful of nodes is loaded at a time, no matter how big the project is.", enter: async () => { await expand("d:src/api"); await demoSettle(); await expand("f:src/api/orders.ts"); await demoSettle(); }},
-  {title: "Inspect a symbol", target: "#side", text: "Click any node to select it. The side panel shows its kind and location, its signature, its doc comment, how many relationships go in and out, which documents and requirements refer to it, and a preview of the source. Selecting also dims everything unrelated so the neighbourhood stands out.", enter: async () => { await select("s:demo:createOrder"); await demoSettle(); }},
+  {title: "Inspect a symbol", target: "#side", text: "Click any node to select it. The Details tab of the right-hand panel shows its kind and location, its signature, its doc comment, how many relationships go in and out, which documents and requirements refer to it, and a preview of the source. Selecting also dims everything unrelated so the neighbourhood stands out.", enter: async () => { await select("s:demo:createOrder"); await demoSettle(); }},
   {title: "Show neighbours", target: "#side", text: "Show neighbours brings in the symbols most strongly connected to the selected one: here, what createOrder calls (requireAuth, query) and who calls it (the test). This is how you follow a dependency chain outwards one step at a time.", enter: async () => { await showNeighbors("s:demo:createOrder"); await demoSettle(); await select("s:demo:createOrder"); }},
-  {title: "Relationship filters", target: "#kinds", text: "Every kind of relationship has its own colour and checkbox: CALLS, IMPORTS, REFERENCES and so on. Untick a kind to hide it and see what remains. Only relationships Kortex could prove are drawn; calls it cannot resolve to a known target are left out rather than guessed."},
+  {title: "Relationship filters", target: "#filters", text: "Every kind of relationship is a coloured pill: CALLS, IMPORTS, REFERENCES and so on. Click a pill to switch that kind off (it dims and is struck through) or back on, and watch what remains. Only relationships Kortex could prove are drawn; calls it cannot resolve to a known target are left out rather than guessed."},
   {title: "Documentation links", target: "#docs", text: "Docs links switches on the links between documents and code: a documentation section describing a function, a requirement specifying it, a README mentioning a component, configuration pointing at a file. They are off by default because in many projects they outnumber the code relationships. Here they have been switched on, so the orange lines appear.", enter: async () => { await select("s:demo:createOrder"); setDocs(true); await demoSettle(); }},
-  {title: "Search the whole graph", target: "#q", text: "The search box looks across every file, folder and symbol, including ones you have not opened yet. Press / to jump to it. Choosing a result opens the folders on the way to it and selects it, so any symbol is one step away. Here we searched for “order”.", enter: async () => { setDocs(true); sel = null; $("q").value = "order"; await runSearch(); draw(); }},
+  {title: "Search the whole graph", target: "#q", text: "The search box looks across every file, folder and symbol, including ones you have not opened yet. Press / to jump to it. Choosing a result opens the folders on the way to it and selects it, so any symbol is one step away. Here we searched for “order”; results appear under the box in the Explore tab.", enter: async () => { setDocs(true); sel = null; $("q").value = "order"; await runSearch(); draw(); }},
   {title: "Explore in 3D", target: "#mode3d", text: "The cube button (or the 3 key) turns the layout into a real three-dimensional one with perspective and depth shading. Drag to rotate, shift-drag or right-drag to pan and scroll to zoom; the rotate button next to it auto-spins the scene. Dense graphs often read more clearly in space.", enter: async () => { $("q").value = ""; matches = new Set(); sel = null; side(); setDocs(true); setMode3d(true); for (let i = 0; i < 260; i++) step(Math.max(0.05, 1 - i / 260)); fit(); draw(); }},
-  {title: "Fit and reset", target: "#fit", text: "Fit frames everything that is visible; Reset view throws away what you opened and returns to the starting view. In 3D, Fit also re-centres the rotation. Together with the menu, these are the controls you will use most.", enter: async () => { setMode3d(false); relax(); }},
+  {title: "Fit and reset", target: "#fit", text: "In the Explore tab, Fit frames everything that is visible; Reset view throws away what you opened and returns to the starting view. In 3D, Fit also re-centres the rotation. Together with the menu, these are the controls you will use most.", enter: async () => { setMode3d(false); relax(); }},
   {title: "That's the tour", target: null, text: "You can reopen this tutorial from the ☰ menu whenever you like. Press End to return to your project, exactly as you left it."},
 ];
 
@@ -226,6 +226,7 @@ async function runStep(i) {
   $("tour-count").textContent = "Step " + (i + 1) + " of " + STEPS.length;
   $("tour-title").textContent = s.title; $("tour-text").textContent = s.text;
   $("tour-prev").disabled = i === 0; $("tour-next").disabled = i === STEPS.length - 1;
+  { const el = s.target && document.querySelector(s.target); if (el && $("explore").contains(el)) showTab("explore"); else if (el && $("side").contains(el)) showTab("details"); }
   layoutTour(); $("tour-next").disabled ? $("tour-end").focus() : $("tour-next").focus();
 }
 function layoutTour() {
@@ -272,7 +273,7 @@ window.addEventListener("resize", () => { if (tour.active) layoutTour(); });
 
 // Shortcuts are shown in the side panel (non-blocking, works in every webview).
 function showShortcuts() {
-  const panel = $("side"); panel.replaceChildren(el("h2", "Keyboard and mouse"));
+  showTab("details"); const panel = $("side"); panel.replaceChildren(el("h2", "Keyboard and mouse"));
   const rows = [["/", "focus search"], ["Esc", "clear selection, close menu or tutorial"], ["3", "toggle 2D / 3D"], ["Double-click", "open or collapse a node"], ["Drag", "pan (2D) or rotate (3D)"], ["Shift-drag / right-drag", "pan in 3D"], ["Scroll", "zoom"], ["← →", "step through the tutorial"]];
   const ul = el("ul"); for (const [k, v] of rows) ul.append(el("li", k + "  —  " + v)); panel.append(ul);
 }
