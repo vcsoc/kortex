@@ -2,6 +2,7 @@
 
 ## 0.1.6 - Languages, documentation knowledge and drift
 
+- One-line installers `install.sh` (macOS/Linux) and `install.ps1` (Windows) that download the matching GitHub Release archive, verify its SHA-256, install `kortex` and `kortex-viewer`, update PATH and run `kortex setup`; tag-triggered `release-public.yml` builds macOS (arm64, x86_64), Linux (x86_64, aarch64) and Windows (x86_64) archives with provenance attestation. Publishing needs the owner to set `KORTEX_PUBLIC_RELEASE_APPROVED=true` and push a `vX.Y.Z` tag.
 - Explorer: graphs no longer scramble while loading (the layout settles off-screen, then nodes glide into place); icons are 30% smaller.
 - Explorer: legend moved to a ? pop-out at the bottom right of the graph; relationship filters now highlight the items they apply to (halo) and fade the rest, using real edge counts including edges inside a file (`/api/activity`); new `idx_edges_kind` index makes that lookup fast.
 - Explorer: search docked at the top of the right panel; results always show file names and clicking one flies to its node (adding it if needed) and expands path with copy button, type, size, modified time and connection counts (`info` block on `/api/node`); clearing the search resets the graph; clicking a line moves to the node at its other end; right-click radial menu with actions per item kind; tooltips fixed; Ctrl/Cmd +/−/0 interface zoom.

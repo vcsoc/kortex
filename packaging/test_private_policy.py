@@ -48,7 +48,10 @@ class PrivatePolicyTests(unittest.TestCase):
         workflows += list((ROOT / ".github/workflows").glob("*.yaml"))
         self.assertTrue(workflows)
         required = "    if: github.event.repository.private == true && vars.KORTEX_PRIVATE_VALIDATION_APPROVED == 'true'"
+        # The owner-authorised public release process is checked separately (release-public.yml).
         for workflow in workflows:
+            if workflow.name == "release-public.yml":
+                continue
             text = workflow.read_text()
             self.assertIn("jobs:\n", text)
             jobs = text.split("jobs:\n", 1)[1]
@@ -59,6 +62,24 @@ class PrivatePolicyTests(unittest.TestCase):
                 body = jobs[header.end():end]
                 with self.subTest(workflow=workflow.name, job=header.group().strip()):
                     self.assertIn(required, body.splitlines())
+
+    def test_public_release_is_tag_only_and_owner_gated(self):
+        text = (ROOT / ".github/workflows/release-public.yml").read_text()
+        # Only version tags trigger it: never branches, pull requests or manual dispatch.
+        on_block = text.split("on:\n", 1)[1].split("permissions:", 1)[0]
+        self.assertIn("tags:", on_block)
+        for forbidden in ("branches", "pull_request", "workflow_dispatch", "schedule"):
+            self.assertNotIn(forbidden, on_block)
+        jobs = text.split("jobs:\n", 1)[1]
+        headers = list(re.finditer(r"(?m)^  [a-zA-Z_][a-zA-Z0-9_-]*:[ \t]*$", jobs))
+        self.assertEqual([h.group().strip() for h in headers], ["build:", "publish:"])
+        for index, header in enumerate(headers):
+            end = headers[index + 1].start() if index + 1 < len(headers) else len(jobs)
+            self.assertIn("    if: vars.KORTEX_PUBLIC_RELEASE_APPROVED == 'true'", jobs[header.end():end].splitlines())
+        self.assertIn("--verify-tag", text)
+        # Write permission exists only on the publish job.
+        self.assertEqual(text.count("contents: write"), 1)
+        self.assertTrue(text.index("contents: write") > text.index("  publish:"))
 
     def test_external_hosted_actions_are_pinned_to_commit_hashes(self):
         workflows = list((ROOT / ".github/workflows").glob("*.yml"))

@@ -20,6 +20,22 @@ Implemented and locally tested:
 
 Not complete: comprehensive references/type/trait/receiver inference, all language/module constructs, large-scale quality/performance gates, platform release validation and security/provenance approval. Desktop runtime validation currently covers Linux only. Unsupported behavior is not represented by synthetic success.
 
+## Install (one line)
+
+macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/vcsoc/kortex/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+powershell -c "irm https://raw.githubusercontent.com/vcsoc/kortex/main/install.ps1 | iex"
+```
+
+The installer picks the build for your computer from the latest GitHub Release, verifies its SHA-256, installs `kortex` and the desktop explorer `kortex-viewer`, adds them to your PATH and registers Kortex with the AI coding tools it finds (`kortex setup`; existing settings are backed up). Run it again to upgrade. Options: `--version vX.Y.Z`, `--dir`, `--no-setup`, `--no-modify-path`, `--no-viewer`, `--uninstall` (Windows: environment variables, see the top of `install.ps1`). Read the script before piping it to a shell: it is short.
+
 ## Open your project
 
 With both binaries installed, run these from your repository:
@@ -63,4 +79,4 @@ The benchmark is deliberately a small smoke workload, not proof of reference-sca
 
 ## License and releases
 
-Kortex is **proprietary, closed source, and private**. No permission is granted to anyone else for any use until the project owner explicitly changes that policy. See [LICENSE](LICENSE) and [private policy](LICENSE_PENDING.md). Workspace crates are `publish = false`; public packaging is unconditionally refused, including when legacy approval variables are set. Private validation archives grant no use or distribution rights. No source, artifact, package, website, or release has been published or pushed. Hosted workflows require a private repository; native artifact validation also requires separate owner authorization. Third-party materials retain their own licenses.
+Kortex is source-available under the [LICENSE](LICENSE) (see [LICENSE_PENDING.md](LICENSE_PENDING.md)). Releases are built by `.github/workflows/release-public.yml` and install with the one-line commands above once the owner has approved publication. Workspace crates are `publish = false` (nothing goes to crates.io). Third-party materials retain their own licenses.

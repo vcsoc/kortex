@@ -1,6 +1,6 @@
 # Getting started (development 0.1.0)
 
-Prerequisites: Rust 1.99.1 toolchain including Cargo, a native C compiler for bundled SQLite/Tree-sitter, and trusted Git on PATH. Runtime indexing requires no package manager or network. Public installation from crates.io/GitHub Releases is not available or approved yet.
+Prerequisites: Rust 1.99.1 toolchain including Cargo, a native C compiler for bundled SQLite/Tree-sitter, and trusted Git on PATH. Runtime indexing requires no package manager or network. Most people should use the one-line installer in the README (`install.sh` / `install.ps1`, which download a checksum-verified GitHub Release); the steps below build from source. Kortex is not published to crates.io.
 
 On macOS/Linux, from this checkout:
 
