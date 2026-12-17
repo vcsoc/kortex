@@ -26,7 +26,7 @@ The window title bar shows the project (`Kortex / Graph explorer · athena`). Th
 
 - The **layer button** (bottom-left of the graph) slides up three layers: **1 Code**, **2 Documentation** and **3 External**. Untick a layer to hide it. External draws dotted lines to named outside things (packages, built-ins, test-framework globals) that your code reaches outside the repository, up to the 40 busiest. The panel closes on the button, a click anywhere else, or Esc.
 - Opening a folder or file (double-click) **focuses** on it: only its contents and the items linked to them stay bright, and the camera frames them. Click empty space, press Esc or use the *Show all* chip to leave.
-- With an item selected, small dots slide along its lines in the direction of the relationship (source to target); they stop with reduced-motion settings.
+- With an item selected, one small dot slides slowly along each of its lines in the direction of the relationship (source to target); they stop with reduced-motion settings.
 
 ## Legend and relationship filters
 

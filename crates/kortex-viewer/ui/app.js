@@ -372,9 +372,9 @@ function paint() {
       ctx.strokeStyle = ecol(META.edge_kinds[ks[0][0]]); ctx.lineWidth = Math.min(5, 1 + Math.log2(count) * 0.6) * (mode3d ? (a.ps + b.ps) / 2 : 1);
       if (e.ext) ctx.setLineDash([2, 5]); ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke(); if (e.ext) ctx.setLineDash([]);
       if (hot && !REDUCED_MOTION) { // dots slide along the lines at the selected item, in the direction of the relationship (source to target)
-        animating = true; const seed = (hash(e.a + e.b) % 100) / 100, L = Math.hypot(b.px - a.px, b.py - a.py) || 1, dots = L > 260 ? 3 : 2, col = ctx.strokeStyle, ga = ctx.globalAlpha;
+        animating = true; const seed = (hash(e.a + e.b) % 100) / 100, dots = 1, col = ctx.strokeStyle, ga = ctx.globalAlpha; // one dot per line, looping slowly
         for (let i = 0; i < dots; i++) {
-          const t = ((now / 1600) + seed + i / dots) % 1, x = a.px + (b.px - a.px) * t, y = a.py + (b.py - a.py) * t, pulse = Math.sin(t * Math.PI);
+          const t = ((now / 4200) + seed + i / dots) % 1, x = a.px + (b.px - a.px) * t, y = a.py + (b.py - a.py) * t, pulse = Math.sin(t * Math.PI);
           ctx.globalAlpha = Math.min(1, ga) * (0.35 + 0.65 * pulse); ctx.fillStyle = "#fff"; ctx.shadowColor = col; ctx.shadowBlur = 8;
           ctx.beginPath(); ctx.arc(x, y, (1.6 + 1.6 * pulse) * (mode3d ? (a.ps + b.ps) / 2 : 1), 0, 6.283); ctx.fill(); ctx.shadowBlur = 0;
         }
