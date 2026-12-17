@@ -48,6 +48,69 @@ try {
   await page.mouse.move(700, 62); await page.waitForTimeout(100);
   check("no tooltip over the filter pills", await page.evaluate(() => document.getElementById("tip").style.display !== "block"));
   await page.mouse.move(700, 400); await page.waitForTimeout(100);
+  // ---- search: docked, filenames, reveal, details, clear ----
+  const startCount = await page.evaluate(async () => (await api("/api/start")).nodes.length);
+  const dock = await page.evaluate(() => { const q = document.getElementById("q").getBoundingClientRect(), t = document.querySelector("#panel .tabs").getBoundingClientRect(), p = document.getElementById("panel").getBoundingClientRect(); return {above: q.bottom <= t.top + 1, top: q.top - p.top < 20, vis: q.height > 10}; });
+  check("search is docked at the top of the right panel", dock.above && dock.top && dock.vis, JSON.stringify(dock));
+  await page.evaluate(() => showTab("details")); 
+  check("search stays visible on the Details tab", await page.evaluate(() => document.getElementById("q").getBoundingClientRect().height > 10));
+  await page.fill("#q", "search"); await page.waitForSelector("#results .result", {timeout: 15000});
+  const rows = await page.$$eval("#results .result", rs => rs.slice(0, 20).map(r => ({file: r.textContent, t: r.querySelector(".rtitle").textContent})));
+  check("every search result shows a file name", rows.length > 5 && rows.every(r => /\w+\.\w+/.test(r.file)), JSON.stringify(rows.slice(0, 2)));
+  const ids = await page.$$eval("#results .result", rs => rs.slice(0, 12).map(r => r.dataset.id));
+  let allShown = true, lastInfo = null;
+  for (const id of ids) {
+    await page.click(`#results .result[data-id="${id.replace(/"/g, '\\"')}"] .rhead`); await page.waitForTimeout(1400);
+    const st = await page.evaluate(id => { const n = nodes.get(id); if (!n) return {missing: true}; const r = cv.getBoundingClientRect(); return {x: n.px, y: n.py, w: r.width, h: r.height, sel: sel === id, ghost: !!n.ghost, detail: !!document.querySelector("#results .result.sel .rdetail .pathbox"), tab: document.getElementById("explore").classList.contains("hidden")}; }, id);
+    if (st.missing || !(st.x > 0 && st.y > 0 && st.x < st.w && st.y < st.h) || (!st.sel && !st.ghost) || !st.detail) { allShown = false; console.log("  not shown:", id, JSON.stringify(st)); }
+  }
+  check("clicking a result always shows and selects its node in the graph", allShown, ids.length + " results");
+  lastInfo = await page.evaluate(() => { const d = document.querySelector("#results .result.sel .rdetail"); return d ? {path: d.querySelector(".pathbox span")?.textContent, copy: !!d.querySelector(".pathbox .copy"), text: d.textContent} : null; });
+  check("the selected result expands with path, copy button, type, size, modified and connection counts", !!lastInfo && lastInfo.copy && /Type/.test(lastInfo.text) && /Size/.test(lastInfo.text) && /Modified/.test(lastInfo.text) && /Outgoing/.test(lastInfo.text) && /Incoming/.test(lastInfo.text), JSON.stringify(lastInfo && lastInfo.path));
+  check("the result list stays on screen (tab is not switched away)", await page.evaluate(() => !document.getElementById("explore").classList.contains("hidden")));
+  await page.fill("#q", ""); await page.waitForTimeout(1500);
+  const cleared = await page.evaluate(() => ({m: matches.size, n: [...nodes.values()].filter(x => !x.ghost).length, sel, rows: document.querySelectorAll("#results .result").length}));
+  check("clearing the search resets the graph and highlights", cleared.m === 0 && cleared.sel === null && cleared.rows === 0 && cleared.n === startCount, JSON.stringify(cleared) + " start " + startCount);
+  // ---- clicking a line moves to the node at its other end ----
+  await page.evaluate(() => { fit(); }); await page.waitForTimeout(800);
+  const hop = await page.evaluate(async () => {
+    project();
+    for (const e of edges) {
+      if (!enabledKinds(e).length) continue; const A = nodes.get(e.a), B = nodes.get(e.b); if (!A || !B || A.ghost || B.ghost) continue;
+      for (const f of [0.5, 0.4, 0.6, 0.3, 0.7]) {
+        const x = A.px + (B.px - A.px) * f, y = A.py + (B.py - A.py) * f, r = cv.getBoundingClientRect();
+        if (x < 20 || y < 20 || x > r.width - 20 || y > r.height - 20 || pick(x, y)) continue;
+        await select(e.a); glideId = null; project();
+        const x2 = A.px + (B.px - A.px) * f, y2 = A.py + (B.py - A.py) * f; if (pick(x2, y2) || !pickEdge(x2, y2)) continue;
+        return {a: e.a, b: e.b, x: r.left + x2, y: r.top + y2};
+      }
+    }
+    return null;
+  });
+  check("found a clickable line", !!hop);
+  if (hop) {
+    await page.mouse.move(hop.x, hop.y); await page.waitForTimeout(100);
+    const tipTxt = await page.evaluate(() => document.getElementById("tip").textContent);
+    await page.mouse.click(hop.x, hop.y); await page.waitForTimeout(1200);
+    check("clicking a line from the selected node selects the node at its other end", await page.evaluate(b => sel === b, hop.b), "tooltip: " + tipTxt);
+  }
+  // ---- radial menu ----
+  await page.evaluate(() => { fit(); }); await page.waitForTimeout(800);
+  const kinds = {};
+  for (const t of ["d", "f", "s"]) {
+    let target = await page.evaluate(t => { const e = [...nodes.entries()].find(([, n]) => !n.ghost && n.d.t === t && n.px > 30 && n.py > 30 && n.px < cv.getBoundingClientRect().width - 30 && n.py < cv.getBoundingClientRect().height - 30); return e ? e[0] : null; }, t);
+    if (!target && t === "s") { const f = await page.evaluate(() => [...nodes.keys()].find(k => k.startsWith("f:") && !nodes.get(k).ghost)); await page.evaluate(async id => { await expand(id); }, f); await page.waitForTimeout(1500); await page.evaluate(() => fit()); await page.waitForTimeout(600);
+      target = await page.evaluate(() => { const e = [...nodes.entries()].find(([, n]) => !n.ghost && n.d.t === "s"); return e ? e[0] : null; }); }
+    if (!target) continue;
+    const pos = await page.evaluate(id => { const n = nodes.get(id), r = cv.getBoundingClientRect(); return {x: r.left + n.px, y: r.top + n.py}; }, target);
+    await page.mouse.click(pos.x, pos.y, {button: "right"}); await page.waitForTimeout(250);
+    kinds[t] = await page.evaluate(() => { const r = document.getElementById("radial"); return {shown: !r.classList.contains("hidden"), labels: [...r.querySelectorAll(".wedge")].map(w => w.getAttribute("aria-label"))}; });
+    if (t === "d") { await page.screenshot({path: "/tmp/radial.png"}); }
+    await page.mouse.click(40, 600); await page.waitForTimeout(150);
+    check("radial menu closes on a click elsewhere (" + t + ")", await page.evaluate(() => document.getElementById("radial").classList.contains("hidden")));
+  }
+  check("right-click opens a radial menu for folders, files and symbols", ["d", "f", "s"].every(t => kinds[t] && kinds[t].shown && kinds[t].labels.length >= 5), JSON.stringify(kinds));
+  check("radial menu options depend on the item", kinds.d && kinds.f && kinds.s && kinds.d.labels.includes("Open folder") && kinds.f.labels.includes("Show symbols") && kinds.s.labels.includes("Copy name") && !kinds.d.labels.includes("Copy name"));
   // Tutorial: every step highlights its target, and ending restores the real view.
   const before = await page.evaluate(() => JSON.stringify({n: nodes.size, name: META.name, m: mode3d, e: [...enabled].sort()}));
   await page.click("#menuBtn"); await page.click("#menu >> text=Tutorial"); await page.waitForSelector("#tour:not(.hidden)");

@@ -16,6 +16,12 @@ If the desktop app is not installed or cannot start (no WebKitGTK/WebView2, no d
 
 The window title bar shows the project (`Kortex / Graph explorer · athena`). The top bar holds the ☰ menu, the 3D and auto-rotate buttons and the Docs links toggle; the relationship pills sit in the row below. The right-hand panel has two tabs: **Details** (the selected node) and **Explore** (index summary, search box and results, Projects, Reset view and Fit). Selecting a node switches to Details; searching switches to Explore.
 
+## Search, lines and the radial menu
+
+- The search box is docked at the top of the right-hand panel on every tab. Each result shows its file name. Clicking a result opens the folders on the way, flies the graph to the node (it is always added to the graph if it was not drawn) and expands the result with its absolute path (copy button), type and language, size, last-modified time and connection counts by relationship type, incoming and outgoing. Clearing the box (or Esc) resets the graph to the full starting view and removes every highlight.
+- With a node selected, clicking a line that leaves it moves the selection and the camera to the node at the other end. Hovering the line names the relationship and the target.
+- Right-click a folder, file or symbol for a radial menu whose actions fit the item (open folder / show symbols, details, neighbours, hide added neighbours, focus, copy name / location / path, collapse parent, hide). Click anywhere else or press Esc to close it.
+
 ## Zoom
 
 In the desktop app **Ctrl/Cmd +**, **Ctrl/Cmd −** and **Ctrl/Cmd 0** zoom the whole interface (50–300%, remembered between launches; the status bar shows `Interface N%` when it is not 100%). This is separate from the graph's own zoom (scroll wheel, shown as `Zoom N%`). In a browser the browser's native zoom is used.

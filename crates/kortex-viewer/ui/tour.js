@@ -104,7 +104,18 @@ const DEMO_MODEL = (() => {
   return {files, syms, dirs, kindIx, links, dirNode, fileNode, symNode, byId, inDirs, symDeg};
 })();
 
+// Adds the file facts the real index reports (path, size, modified, connection counts) to a demo node answer.
 async function demoApi(path, q, body) {
+  const r = await demoApiRaw(path, q, body);
+  if (path === "/api/node" && r && !r.info) {
+    const p = r.path || (r.d && r.d.path) || q.id.replace(/^[dfs]:(demo:)?/, ""), sym = q.id.startsWith("s:");
+    r.info = {path: p, absolute_path: "/home/you/demo-shop/" + p, kind: sym ? (r.kind || "function") : q.id.startsWith("d:") ? "folder" : "file", language: r.lang || "typescript", extension: "ts",
+      size_bytes: 4812, modified_epoch: Math.floor(Date.now() / 1000) - 86400 * 3, line: sym ? r.line : null, qualified_name: sym ? (r.qn || r.name) : null, symbols: r.symbols,
+      connections: {outgoing: r.outgoing || {}, incoming: r.incoming || {}, scope: "demo data"}};
+  }
+  return r;
+}
+async function demoApiRaw(path, q, body) {
   const D = DEMO_MODEL, meta = () => ({name: "demo-shop (tutorial)", generation: "demo0000", files: D.files.length, symbols: D.syms.size, relationships: D.links.length, edge_kinds: DEMO_KINDS, languages: {typescript: 7, markdown: 3, json: 1}});
   const start = () => { const r = D.dirs.get(""); return {nodes: [...[...r.subdirs].map(p => D.dirNode(D.dirs.get(p))), ...r.files.map(D.fileNode)], total: r.subdirs.size + r.files.length}; };
   const links = ids => {
@@ -211,7 +222,8 @@ const STEPS = [
   {title: "Show neighbours", target: "#side", text: "Show neighbours brings in the symbols most strongly connected to the selected one: here, what createOrder calls (requireAuth, query) and who calls it (the test). This is how you follow a dependency chain outwards one step at a time.", enter: async () => { await showNeighbors("s:demo:createOrder"); await demoSettle(); await select("s:demo:createOrder"); }},
   {title: "Relationship filters", target: "#filters", text: "Every kind of relationship is a coloured pill: CALLS, IMPORTS, REFERENCES and so on. Click a pill to switch that kind off (it dims and is struck through) or back on, and watch what remains. Only relationships Kortex could prove are drawn; calls it cannot resolve to a known target are left out rather than guessed."},
   {title: "Documentation links", target: "#docs", text: "Docs links switches on the links between documents and code: a documentation section describing a function, a requirement specifying it, a README mentioning a component, configuration pointing at a file. They are off by default because in many projects they outnumber the code relationships. Here they have been switched on, so the orange lines appear.", enter: async () => { await select("s:demo:createOrder"); setDocs(true); await demoSettle(); }},
-  {title: "Search the whole graph", target: "#q", text: "The search box looks across every file, folder and symbol, including ones you have not opened yet. Press / to jump to it. Choosing a result opens the folders on the way to it and selects it, so any symbol is one step away. Here we searched for “order”; results appear under the box in the Explore tab.", enter: async () => { setDocs(true); sel = null; $("q").value = "order"; await runSearch(); draw(); }},
+  {title: "Search the whole graph", target: "#q", text: "The search box is docked at the top of the right-hand panel, so it is always there. It looks across every file, folder and symbol, including ones you have not opened yet. Every result shows its file name. Clicking a result opens the folders on the way to it, flies the graph to the node and expands the result with its full path (with a copy button), type, size, last-modified time and its connection counts by type. Clearing the box puts the graph back to the full view. Here we searched for “order”.", enter: async () => { setDocs(true); sel = null; $("q").value = "order"; await runSearch(); draw(); }},
+  {title: "Lines and the right-click menu", target: "#stage", text: "With a node selected, click any line leaving it to move to the node at the other end. Right-click any folder, file or symbol for a radial menu of actions that fit it: open or collapse, details, neighbours, focus, copy name or path, hide. Click anywhere else, or press Esc, to close it.", enter: async () => { await select("s:demo:createOrder"); await demoSettle(); const n = nodes.get("s:demo:createOrder"); if (n) { project(); openRadial("s:demo:createOrder", n.px, n.py); } }},
   {title: "3D and 2D", target: "#mode3d", text: "The graph opens in a real three-dimensional layout with perspective and depth shading: drag to rotate, shift-drag or right-drag to pan, scroll to zoom, and use the rotate button beside the cube to auto-spin the scene. The cube button (or the 3 key) flips to a flat 2D layout and back; dense graphs often read more clearly in space, small ones in 2D.", enter: async () => { $("q").value = ""; matches = new Set(); sel = null; side(); setDocs(true); relax(); }},
   {title: "Fit and reset", target: "#fit", text: "In the Explore tab, Fit frames everything that is visible; Reset view throws away what you opened and returns to the starting view. In 3D, Fit also re-centres the rotation. Together with the menu, these are the controls you will use most.", enter: async () => { relax(); }},
   {title: "The status bar", target: "#statusbar", text: "The bar along the bottom shows the current zoom level on the left, the status of the last action (how many nodes and links are drawn) in the middle, and the Kortex version on the right. Zoom with the scroll wheel; Fit returns to a framing that shows everything."},
@@ -221,7 +233,7 @@ const STEPS = [
 async function runStep(i) {
   const token = ++tour.token; tour.i = i;
   await demoReset();
-  for (let j = 0; j <= i; j++) { if (token !== tour.token) return; if (STEPS[j].enter) await STEPS[j].enter(); }
+  for (let j = 0; j <= i; j++) { if (token !== tour.token) return; closeRadial(); if (STEPS[j].enter) await STEPS[j].enter(); }
   if (token !== tour.token) return;
   const s = STEPS[i];
   $("tour-count").textContent = "Step " + (i + 1) + " of " + STEPS.length;

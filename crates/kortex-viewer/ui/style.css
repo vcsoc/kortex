@@ -71,3 +71,51 @@ button.on{background:#1f3b66;border-color:var(--acc)}
 .leg-chip{border:1px solid;border-radius:999px;padding:0 8px;font-size:11px}
 
 #statusbar #uizoom{color:var(--acc)}
+
+/* ---- docked search ---- */
+.searchbar{padding:8px 10px;border-bottom:1px solid var(--line);background:var(--panel)}
+.searchbar input{width:100%;font-size:13px;padding:6px 9px}
+/* ---- search results ---- */
+.result{border-radius:7px;margin:3px 0;border:1px solid transparent}
+.result.sel{border-color:var(--acc);background:#1a2335}
+.rhead{display:flex;gap:9px;align-items:flex-start;padding:6px 7px;cursor:pointer}
+.rhead:hover{background:#1c2434;border-radius:7px}
+.ricon{flex:none;width:20px;height:20px;margin-top:1px;display:inline-flex;align-items:center;justify-content:center}
+.rtext{min-width:0}
+.rtitle{font-weight:600;word-break:break-word}
+.rsub{color:var(--mute);font-size:12px;word-break:break-all}
+.rsub b{color:var(--fg);font-weight:600}
+.rdir{opacity:.85}
+.rdetail{margin:2px 7px 8px 36px;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:#10141c;font-size:12px}
+.pathbox{position:relative;border:1px solid var(--line);border-radius:6px;background:#0b0e14;padding:6px 34px 6px 8px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;word-break:break-all;line-height:1.4}
+.copy{position:absolute;right:4px;top:4px;width:24px;height:24px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:5px;color:var(--mute);background:#161c28}
+.copy:hover{color:var(--fg);border-color:var(--acc)}
+.copy.ok{color:#4ad66a;border-color:#4ad66a}
+.rinfo{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:9px 0}
+.rinfo dt{color:var(--mute)}.rinfo dd{margin:0;word-break:break-word}
+.conn{display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;margin-top:6px}
+.conn h4{margin:0 0 3px;font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+.conn .kv{display:flex;align-items:center;gap:6px;padding:1px 0}
+.conn .kv i{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
+.conn .kv b{margin-left:auto;font-variant-numeric:tabular-nums}
+.rscope{color:var(--mute);font-size:11px;margin-top:6px}
+.ractions{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+/* ---- radial menu ---- */
+#radial{position:absolute;z-index:40;pointer-events:none;overflow:visible}
+#radial .ring{transform-box:view-box;transform-origin:50% 50%;animation:radialIn .14s ease-out}
+@keyframes radialIn{from{opacity:0;transform:scale(.8)}to{opacity:1;transform:scale(1)}}
+#radial .wedge{pointer-events:auto;cursor:pointer;outline:none}
+#radial .wedge path.shape{fill:#363c4c;stroke:#363c4c;stroke-width:7;stroke-linejoin:round;filter:drop-shadow(0 4px 8px #0009);transition:fill .08s}
+#radial .wedge:hover path.shape,#radial .wedge:focus path.shape{fill:#c98a45;stroke:#c98a45}
+#radial .wedge.off{opacity:.38;cursor:default}
+#radial .wedge.off:hover path.shape{fill:#363c4c;stroke:#363c4c}
+#radial .wedge .glyph{fill:none;stroke:#fff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+#radial .wedge text{fill:#cfd5e2;font-size:10.5px;text-anchor:middle;pointer-events:none;font-family:system-ui,sans-serif}
+#radial .wedge:hover text{fill:#fff}
+#radial .tri{fill:#fff;pointer-events:none}
+#radial .hub{pointer-events:auto;cursor:pointer}
+#radial .hub rect{fill:#cfd3da}
+#radial .hub text{fill:#10131a;font-size:12.5px;font-weight:600;text-anchor:middle;font-family:system-ui,sans-serif}
+#radial .hub circle{fill:#1a1e28}
+#radial .hub path{stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round}
+#stage.menu canvas{cursor:default}

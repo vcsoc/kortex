@@ -151,12 +151,34 @@ function hideNeighbors(id) { for (const k of added.get(id) || []) { const n = no
 function flash(t) { $("note").textContent = t; setTimeout(note, 4000); }
 
 async function reveal(id, data) {
+  // Open every folder/file on the way down, then make sure the node itself exists, then fly to it.
   const r = await api("/api/locate", {id});
-  for (const open of r.open) { if (nodes.has(open) && !nodes.get(open).ghost) await expand(open); }
-  if (!nodes.has(id) && data) { const anchor = nodes.get("f:" + data.path) || nodes.get(r.open[r.open.length - 1]); addNodes([data], anchor, null); }
-  if (nodes.has(id)) { select(id); center(id); }
+  for (const open of r.open) { const o = nodes.get(open); if (o && !o.ghost) await expand(open); }
+  let nd = nodes.get(id);
+  if (!nd || nd.ghost) {
+    if (nd && nd.ghost) { await selectKeep(id); glideTo(id); return true; }
+    // The parent list was capped (or the path is outside what is drawn): add the node next to its nearest drawn ancestor.
+    const anchor = (data && nodes.get("f:" + data.path)) || [...r.open].reverse().map(o => nodes.get(o)).find(Boolean) || null;
+    const info = data || (await api("/api/node", {id})).node;
+    if (info) addNodes([info], anchor && !anchor.ghost ? anchor : null, null);
+    nd = nodes.get(id);
+  }
+  if (!nd) { flash("Could not place " + id + " in the graph"); return false; }
+  matches.add(id); await selectKeep(id); glideTo(id, 0.7); return true;
 }
-function center(id) { const n = nodes.get(id); if (!n) return; project(); const r = cv.getBoundingClientRect(); cam.x -= n.px - r.width / 2; cam.y -= n.py - r.height / 2; draw(); }
+const selectKeep = id => select(id, true);
+let glideId = null;
+function glideTo(id, minK) {
+  const t0 = performance.now(); glideId = id; if (minK && cam.k < minK) cam.k = minK;
+  const f = () => {
+    if (glideId !== id) return; const n = nodes.get(id); if (!n) { glideId = null; return; }
+    project(); const r = cv.getBoundingClientRect(), dx = n.px - r.width / 2, dy = n.py - r.height / 2;
+    cam.x -= dx * 0.22; cam.y -= dy * 0.22; draw();
+    if ((Math.abs(dx) > 1 || Math.abs(dy) > 1 || heat > 0) && performance.now() - t0 < 2500) requestAnimationFrame(f); else glideId = null;
+  };
+  requestAnimationFrame(f);
+}
+function center(id) { glideTo(id); }
 
 // ---- layout (2D or 3D force simulation) ----
 function step(alpha) {
@@ -315,10 +337,10 @@ function pick(px, py) {
 // ---- details ----
 function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
 function btn(label, fn) { const b = el("button", label); b.onclick = fn; return b; }
-async function select(id) {
-  sel = id; draw(); side(); if (id) showTab("details");
+async function select(id, keepTab) {
+  sel = id; draw(); side(); if (id && !keepTab) showTab("details");
   if (!id) return;
-  try { const d = await api("/api/node", {id, source:"1"}); detailFor = {id, d}; if (sel === id) side(d); } catch (e) { flash(String(e.message || e)); }
+  try { const d = await api("/api/node", {id, source:"1"}); detailFor = {id, d}; if (sel === id) side(d); if (sel === id) resultInfoRefresh(id); } catch (e) { flash(String(e.message || e)); }
 }
 function side(detail) {
   const s = $("side"); s.replaceChildren();
@@ -336,9 +358,7 @@ function side(detail) {
   if (d.sig) s.append(el("pre", d.sig));
   if (!detail) return;
   if (detail.doc_comment) { s.append(el("h3", "Doc comment")); s.append(el("pre", detail.doc_comment)); }
-  for (const [label, m] of [["Outgoing", detail.outgoing], ["Incoming", detail.incoming]]) {
-    if (m && Object.keys(m).length) { s.append(el("h3", label)); s.append(el("div", Object.entries(m).map(([k, v]) => k + " " + v).join(" · "), "k")); }
-  }
+  if (detail.info) s.append(...infoBlock(detail.info));
   if (detail.documented_by && detail.documented_by.length) {
     s.append(el("h3", "Documented / specified by")); const ul = el("ul");
     for (const r of detail.documented_by) ul.append(el("li", r.relationship + " [" + r.resolution + "] " + r.path + ":" + r.line + " " + r.name));
@@ -352,30 +372,149 @@ function side(detail) {
   }
 }
 // ---- search ----
-let searchTimer = 0;
+let searchTimer = 0, searchSeq = 0, searchActive = false;
 $("q").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 200); };
 async function runSearch() {
-  const q = $("q").value.trim(); matches = new Set();
-  if (!q) { $("results").replaceChildren(); draw(); return; }
-  const r = await api("/api/search", {q});
+  const q = $("q").value.trim(), seq = ++searchSeq;
+  if (!q) { await clearSearch(); return; }
+  const r = await api("/api/search", {q}); if (seq !== searchSeq) return; // a newer query (or a clear) won
+  searchActive = true; matches = new Set(); openResult = null;
   for (const n of r.nodes) if (nodes.has(n.id)) matches.add(n.id);
   showTab("explore"); const s = $("results"); s.replaceChildren(); s.append(el("h2", r.total + " matches" + (r.total > r.nodes.length ? " (best " + r.nodes.length + ")" : "")));
-  const ul = el("ul");
-  for (const n of r.nodes) { const li = el("li", (n.t === "s" ? n.kind + " " + (n.qn || n.name) : n.path) + (n.t === "s" ? "  " + n.path + ":" + n.line : "")); li.onclick = () => reveal(n.id, n); ul.append(li); }
-  s.append(ul); draw();
+  for (const n of r.nodes) s.append(resultRow(n));
+  draw();
 }
-$("q").onkeydown = e => { if (e.key === "Enter") { const first = document.querySelector("#results li"); if (first) first.click(); } };
+// Clearing the search puts the graph back to the full starting view and drops every highlight.
+async function clearSearch() {
+  searchSeq++; clearTimeout(searchTimer); const was = searchActive; searchActive = false; matches = new Set(); openResult = null;
+  $("results").replaceChildren(); if (was) await resetGraph(); else draw();
+}
+$("q").onkeydown = e => {
+  if (e.key === "Enter") { const first = document.querySelector("#results .rhead"); if (first) first.click(); }
+  if (e.key === "Escape" && $("q").value) { $("q").value = ""; clearSearch(); }
+};
+$("q").addEventListener("search", () => { if (!$("q").value) clearSearch(); }); // the native ✕ button
+// ---- result rows: always show the file name; click = fly to it + expand its facts below ----
+let openResult = null;
+const baseName = p => (p || "").split("/").pop() || p || "";
+const dirName = p => { const i = (p || "").lastIndexOf("/"); return i > 0 ? p.slice(0, i) : ""; };
+function resultRow(n) {
+  const row = el("div", undefined, "result"); row.dataset.id = n.id;
+  const head = el("div", undefined, "rhead"), st = nodeStyle(n), ico = el("span", undefined, "ricon");
+  ico.append(miniIcon(n, st));
+  const text = el("div", undefined, "rtext"), file = n.t === "s" ? baseName(n.path) : baseName(n.path);
+  text.append(el("div", n.t === "s" ? (n.qn || n.name) : n.name || baseName(n.path), "rtitle"));
+  const sub = el("div", undefined, "rsub");
+  if (n.t === "s") { sub.append(el("span", n.kind + " · ")); sub.append(el("b", file)); sub.append(el("span", ":" + n.line)); }
+  else { sub.append(el("b", n.t === "d" ? "folder" : n.lang ? n.lang + " file" : "file")); }
+  const dir = dirName(n.path); if (dir) sub.append(el("div", dir, "rdir"));
+  text.append(sub); head.append(ico, text); row.append(head);
+  head.onclick = () => openResultRow(row, n);
+  return row;
+}
+function miniIcon(n, st) {
+  const ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("width", "20"); s.setAttribute("height", "20");
+  const p = document.createElementNS(ns, "path");
+  if (n.t === "d") p.setAttribute("d", "M2 6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z");
+  else if (n.t === "f") p.setAttribute("d", "M5 2h9l5 5v15H5z");
+  else p.setAttribute("d", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z");
+  p.setAttribute("fill", st.color); s.append(p);
+  const t = n.t === "s" ? st.glyph : st.tag;
+  if (t) { const x = document.createElementNS(ns, "text"); x.setAttribute("x", "12"); x.setAttribute("y", n.t === "f" ? "17" : "16"); x.setAttribute("text-anchor", "middle"); x.setAttribute("font-size", n.t === "f" ? "8" : "11"); x.setAttribute("font-weight", "700"); x.setAttribute("fill", "#0d1017"); x.textContent = t; s.append(x); }
+  return s;
+}
+async function openResultRow(row, n) {
+  const same = openResult === n.id; document.querySelectorAll("#results .result").forEach(r => { r.classList.remove("sel"); const d = r.querySelector(".rdetail"); if (d) d.remove(); });
+  if (same) { openResult = null; return; }
+  openResult = n.id; row.classList.add("sel");
+  const box = el("div", undefined, "rdetail"); box.textContent = "Loading…"; row.append(box);
+  row.scrollIntoView({block: "nearest"});
+  const ok = await reveal(n.id, n); // always bring the node into the graph and centre on it
+  if (!ok) flash("Could not show " + n.name + " in the graph");
+  try { const d = await api("/api/node", {id: n.id}); if (openResult === n.id) { box.replaceChildren(); box.append(...infoBlock(d.info, n, true)); } }
+  catch (e) { box.textContent = String(e.message || e); }
+}
+function resultInfoRefresh() {}
+const fmtSize = b => b == null ? "—" : b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : b < 1073741824 ? (b / 1048576).toFixed(1) + " MB" : (b / 1073741824).toFixed(2) + " GB";
+function ago(sec) { const d = Date.now() / 1000 - sec; if (d < 90) return "just now"; for (const [u, n] of [["minute", 60], ["hour", 3600], ["day", 86400], ["month", 2592000], ["year", 31536000]].reverse()) if (d >= n) { const v = Math.floor(d / n); return v + " " + u + (v > 1 ? "s" : "") + " ago"; } return ""; }
+async function copyText(text, btnEl) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+    const t = document.createElement("textarea"); t.value = text; t.style.cssText = "position:fixed;opacity:0"; document.body.append(t); t.select();
+    try { ok = document.execCommand("copy"); } catch (e2) {} t.remove();
+  }
+  if (btnEl) { btnEl.classList.toggle("ok", ok); btnEl.title = ok ? "Copied" : "Copy failed"; setTimeout(() => { btnEl.classList.remove("ok"); btnEl.title = "Copy path"; }, 1400); }
+  flash(ok ? "Copied: " + text : "Could not copy to the clipboard");
+}
+const COPY_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
+// Path with a copy button, type, size, modified time and connection counts by type.
+function infoBlock(info, d, withActions) {
+  const out = [];
+  if (!info || !info.path && !info.kind) { out.push(el("div", "No file facts available.", "rscope")); return out; }
+  const pathText = info.absolute_path || info.path;
+  const pb = el("div", undefined, "pathbox"); pb.append(el("span", pathText)); 
+  const cp = el("button", undefined, "copy"); cp.title = "Copy path"; cp.setAttribute("aria-label", "Copy path"); cp.innerHTML = COPY_SVG; cp.onclick = ev => { ev.stopPropagation(); copyText(pathText, cp); }; pb.append(cp);
+  out.push(pb);
+  const dl = el("dl", undefined, "rinfo"), add = (k, v) => { if (v === undefined || v === null || v === "") return; dl.append(el("dt", k), el("dd", String(v))); };
+  const typeLabel = [info.kind, info.language || info.extension].filter(Boolean).join(" · ");
+  add("Type", typeLabel + (info.extension && info.language && info.language !== info.extension ? " (." + info.extension + ")" : ""));
+  if (info.qualified_name) add("Symbol", info.qualified_name);
+  if (info.line) add("Line", info.line);
+  if (info.kind !== "folder") add(info.kind === "folder" ? "Size" : info.line ? "File size" : "Size", info.missing ? "file not found on disk" : info.symlink ? "symbolic link" : fmtSize(info.size_bytes));
+  if (info.modified_epoch) add("Modified", new Date(info.modified_epoch * 1000).toLocaleString() + "  (" + ago(info.modified_epoch) + ")");
+  if (info.files !== undefined) add("Contains", info.files + " files · " + info.symbols + " symbols");
+  else if (info.symbols !== undefined) add("Symbols", info.symbols);
+  out.push(dl);
+  const c = info.connections || {}, grid = el("div", undefined, "conn");
+  for (const [label, m] of [["Outgoing", c.outgoing], ["Incoming", c.incoming]]) {
+    const col = el("div"); col.append(el("h4", label)); const keys = Object.keys(m || {});
+    if (!keys.length) col.append(el("div", "none", "rsub"));
+    for (const k of keys.sort((a, b) => m[b] - m[a])) { const kv = el("div", undefined, "kv"), dot = el("i"); dot.style.background = ecol(k); kv.append(dot, el("span", k), el("b", String(m[k]))); col.append(kv); }
+    grid.append(col);
+  }
+  out.push(grid); if (c.scope) out.push(el("div", "Counts: " + c.scope + ".", "rscope"));
+  if (withActions && d) {
+    const row = el("div", undefined, "ractions");
+    row.append(btn("Show neighbours", () => showNeighbors(d.id)), btn("Open in Details", () => { select(d.id); }));
+    out.push(row);
+  }
+  return out;
+}
 // ---- wiring ----
 $("fit").onclick = () => fit(true);
-$("reset").onclick = async () => { nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); const st = await api("/api/start"); addNodes(st.nodes, null, null); setTimeout(() => fit(true), 700); side(); };
+async function resetGraph() { glideId = null; nodes.clear(); replaced.clear(); added.clear(); edges = []; sel = null; matches = new Set(); closeRadial(); const st = await api("/api/start"); addNodes(st.nodes, null, null); setTimeout(() => fit(true), 700); side(); draw(); }
+$("reset").onclick = async () => { $("q").value = ""; searchSeq++; searchActive = false; openResult = null; $("results").replaceChildren(); await resetGraph(); };
 let drag = null;
 cv.oncontextmenu = e => e.preventDefault();
 cv.onmouseleave = () => { $("tip").style.display = "none"; if (hover) { hover = null; draw(); } };
 cv.onmousedown = e => {
+  glideId = null;
   const pan = !mode3d || e.shiftKey || e.button === 1 || e.button === 2;
   drag = {x:e.clientX, y:e.clientY, cx:cam.x, cy:cam.y, yaw:rot.yaw, pitch:rot.pitch, pan, moved:false}; cv.classList.add("drag");
 };
-window.onmouseup = e => { if (drag && !drag.moved && e.button === 0) { const r = cv.getBoundingClientRect(); select(pick(e.clientX - r.left, e.clientY - r.top)); } drag = null; cv.classList.remove("drag"); };
+// A click on a line leaving the selected node moves to the node at its other end.
+function pickEdge(px, py) {
+  if (!sel) return null; let best = null, bd = 49; // 7 px
+  for (const e of edges) {
+    if (e.a !== sel && e.b !== sel) continue;
+    const a = nodes.get(e.a), b = nodes.get(e.b); if (!a || !b || a.ghost || b.ghost || !enabledKinds(e).length) continue;
+    const vx = b.px - a.px, vy = b.py - a.py, L = vx * vx + vy * vy; if (L < 1) continue;
+    const t = Math.max(0, Math.min(1, ((px - a.px) * vx + (py - a.py) * vy) / L)), dx = a.px + t * vx - px, dy = a.py + t * vy - py, d = dx * dx + dy * dy;
+    if (d < bd) { bd = d; best = {other: e.a === sel ? e.b : e.a, kinds: enabledKinds(e)}; }
+  }
+  return best;
+}
+async function goTo(id) { await select(id, document.querySelector("#tab-explore.on") !== null); matches.add(id); glideTo(id, 0.5); }
+window.onmouseup = e => {
+  const was = drag; drag = null; cv.classList.remove("drag");
+  if (!was || was.moved || e.target !== cv) return;
+  const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top, id = pick(px, py);
+  if (e.button === 0) {
+    if (id) { select(id); return; }
+    const ed = pickEdge(px, py); if (ed) { goTo(ed.other); return; }
+    select(null);
+  } else if (e.button === 2) { if (id) openRadial(id, e.clientX - r.left, e.clientY - r.top); else closeRadial(); }
+};
 cv.ondblclick = e => { const r = cv.getBoundingClientRect(), id = pick(e.clientX - r.left, e.clientY - r.top); if (id) { const nd = nodes.get(id); if (nd.ghost) collapse(id); else expand(id); } };
 window.onmousemove = e => {
   const r = cv.getBoundingClientRect();
@@ -399,10 +538,18 @@ window.onmousemove = e => {
     if (x + w > r.width - m) x = cx - w - 14;
     if (y + ht > r.height - m) y = cy - ht - 12;
     tip.style.left = Math.max(m, x) + "px"; tip.style.top = Math.max(m, y) + "px";
-  } else tip.style.display = "none";
+  } else {
+    const ed = over && !hover ? pickEdge(e.clientX - r.left, e.clientY - r.top) : null;
+    if (ed) {
+      const o = nodes.get(ed.other).d; tip.textContent = ed.kinds.map(k => META.edge_kinds[k[0]] + " ×" + k[1]).join(", ") + "  →  " + (o.qn || o.name) + "  (click to go there)";
+      tip.style.display = "block"; cv.style.cursor = "pointer";
+      const cx = e.clientX - r.left, cy = e.clientY - r.top, w = tip.offsetWidth, ht = tip.offsetHeight, m = 8; let x = cx + 14, y = cy + 16;
+      if (x + w > r.width - m) x = cx - w - 14; if (y + ht > r.height - m) y = cy - ht - 12; tip.style.left = Math.max(m, x) + "px"; tip.style.top = Math.max(m, y) + "px";
+    } else { tip.style.display = "none"; cv.style.cursor = ""; }
+  }
 };
 cv.addEventListener("wheel", e => {
-  e.preventDefault(); const r = cv.getBoundingClientRect(), f = Math.exp(-e.deltaY * 0.0015);
+  e.preventDefault(); glideId = null; closeRadial(); const r = cv.getBoundingClientRect(), f = Math.exp(-e.deltaY * 0.0015);
   if (mode3d) { cam.k = Math.max(0.02, Math.min(30, cam.k * f)); draw(); return; }
   const px = e.clientX - r.left - r.width / 2, py = e.clientY - r.top - r.height / 2; cam.x = px - (px - cam.x) * f; cam.y = py - (py - cam.y) * f; cam.k = Math.max(0.02, Math.min(30, cam.k * f)); draw();
 }, {passive:false});
@@ -533,3 +680,66 @@ if (!TAURI) $("projects").style.display = "none";
   if (window.__KORTEX_INITIAL__) return load(window.__KORTEX_INITIAL__);
   pickProject();
 })();
+
+// ---- radial menu (right-click a node): actions depend on what the node is ----
+const GLYPH = {
+  details: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  neighbours: '<circle cx="12" cy="6" r="2.2"/><circle cx="5.5" cy="18" r="2.2"/><circle cx="18.5" cy="18" r="2.2"/><path d="M12 8.2v3.3M10.7 12.5l-3.7 3.6M13.3 12.5l3.7 3.6"/>',
+  unneighbours: '<circle cx="12" cy="6" r="2.2"/><circle cx="5.5" cy="18" r="2.2"/><circle cx="18.5" cy="18" r="2.2"/><path d="M12 8.2v3.3M10.7 12.5l-3.7 3.6M13.3 12.5l3.7 3.6M3 3l18 18"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
+  up: '<path d="M6 14l6-6 6 6M6 19h12"/>',
+  focus: '<circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  name: '<path d="M5 6h14M12 6v13M9 19h6"/>',
+  pin: '<path d="M12 21s7-6 7-11a7 7 0 0 0-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+  hide: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/>',
+};
+function radialItems(id) {
+  const nd = nodes.get(id), d = nd.d, items = [], par = nd.parent && nodes.get(nd.parent);
+  const abs = async () => { try { const x = await api("/api/node", {id}); return (x.info && (x.info.absolute_path || x.info.path)) || d.path || ""; } catch (e) { return d.path || ""; } };
+  if (d.t === "d") items.push({g: "folder", label: "Open folder", run: () => expand(id)});
+  if (d.t === "f") items.push({g: "file", label: "Show symbols", run: () => expand(id)});
+  items.push({g: "details", label: "Details", run: () => select(id)});
+  items.push({g: "neighbours", label: "Neighbours", run: () => showNeighbors(id)});
+  if (added.has(id)) items.push({g: "unneighbours", label: "Hide added", run: () => hideNeighbors(id)});
+  items.push({g: "focus", label: "Focus", run: () => { select(id, true); glideTo(id, 0.7); }});
+  if (d.t === "s") {
+    items.push({g: "name", label: "Copy name", run: () => copyText(d.qn || d.name)});
+    items.push({g: "pin", label: "Copy location", run: async () => copyText((await abs()) + ":" + d.line)});
+  } else items.push({g: "copy", label: "Copy path", run: async () => copyText(await abs())});
+  if (par && par.ghost) items.push({g: "up", label: "Collapse parent", run: () => collapse(nd.parent)});
+  items.push({g: "hide", label: "Hide", run: () => { if (!nd.kids.size) { nodes.delete(id); if (nd.parent && nodes.has(nd.parent)) nodes.get(nd.parent).kids.delete(id); if (sel === id) { sel = null; side(); } scheduleLinks(); draw(); } else flash("Collapse it first"); }});
+  return items;
+}
+function closeRadial() { const r = $("radial"); if (r && !r.classList.contains("hidden")) { r.classList.add("hidden"); r.replaceChildren(); $("stage").classList.remove("menu"); } }
+function openRadial(id, x, y) {
+  const nd = nodes.get(id); if (!nd) return; closeRadial(); $("tip").style.display = "none";
+  const items = radialItems(id), ns = "http://www.w3.org/2000/svg", R0 = 60, R1 = 126, HALF = 142, svg = $("radial"), n = items.length;
+  const mk = (t, a) => { const e = document.createElementNS(ns, t); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  const pt = (r, a) => [r * Math.cos(a), r * Math.sin(a)].map(v => v.toFixed(2));
+  svg.setAttribute("viewBox", `${-HALF} ${-HALF} ${HALF * 2} ${HALF * 2}`); svg.setAttribute("width", HALF * 2); svg.setAttribute("height", HALF * 2);
+  const st = $("stage").getBoundingClientRect(), cx = Math.max(HALF, Math.min(st.width - HALF, x)), cy = Math.max(HALF, Math.min(st.height - HALF, y));
+  svg.style.left = cx - HALF + "px"; svg.style.top = cy - HALF + "px";
+  const ring = mk("g", {class: "ring"}), seg = Math.PI * 2 / n, gap = 0.05;
+  items.forEach((it, i) => {
+    const a0 = -Math.PI / 2 - seg / 2 + i * seg + gap, a1 = -Math.PI / 2 - seg / 2 + (i + 1) * seg - gap, [x0, y0] = pt(R1, a0), [x1, y1] = pt(R1, a1), [x2, y2] = pt(R0, a1), [x3, y3] = pt(R0, a0);
+    const g = mk("g", {class: "wedge", tabindex: 0, role: "menuitem", "aria-label": it.label});
+    g.append(mk("path", {class: "shape", d: `M${x0} ${y0}A${R1} ${R1} 0 0 1 ${x1} ${y1}L${x2} ${y2}A${R0} ${R0} 0 0 0 ${x3} ${y3}Z`}));
+    const mid = (a0 + a1) / 2, [gx, gy] = pt((R0 + R1) / 2 - 2, mid), gl = mk("g", {class: "glyph", transform: `translate(${gx - 11} ${gy - 17}) scale(.92)`}); gl.innerHTML = GLYPH[it.g]; g.append(gl);
+    const tx = mk("text", {x: gx, y: +gy + 18}); tx.textContent = it.label; g.append(tx);
+    const fire = ev => { ev.stopPropagation(); closeRadial(); it.run(); };
+    g.onclick = fire; g.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") fire(ev); };
+    ring.append(g);
+  });
+  const hub = mk("g", {class: "hub"}), name = (nd.d.t === "s" ? nd.d.name : nd.d.name || nd.d.path || "");
+  hub.append(mk("rect", {x: -52, y: -12, width: 104, height: 24, rx: 12}));
+  const ht = mk("text", {x: 0, y: 4.5}); ht.textContent = name.length > 15 ? name.slice(0, 14) + "…" : name; hub.append(mk("title", {}), ht); hub.firstChild.nextSibling.textContent = name;
+  hub.onclick = ev => { ev.stopPropagation(); closeRadial(); };
+  ring.append(hub); svg.append(ring); svg.classList.remove("hidden"); $("stage").classList.add("menu");
+  const first = svg.querySelector(".wedge"); if (first) first.focus({preventScroll: true});
+}
+// Closes on any click elsewhere (graph, panel, toolbar, window) and on Escape.
+window.addEventListener("mousedown", e => { if (!$("radial").contains(e.target)) closeRadial(); }, true);
+window.addEventListener("keydown", e => { if (e.key === "Escape") closeRadial(); });
+window.addEventListener("blur", closeRadial);

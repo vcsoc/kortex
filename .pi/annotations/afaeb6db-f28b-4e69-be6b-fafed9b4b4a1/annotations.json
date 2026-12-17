@@ -1,0 +1,77 @@
+{
+  "id": "afaeb6db-f28b-4e69-be6b-fafed9b4b4a1",
+  "session": "01a27057-b5d8-73a4-ae85-00686a5a6d58",
+  "project": "/Users/chris/projects/vcsoc/kortex",
+  "deliverAs": "followUp",
+  "createdAt": "2026-12-17T14:45:42.947Z",
+  "items": [
+    {
+      "comment": "move this out from the right panel and have a question mark icon in the bottom right corner of the graph and when I click on it then show these in a temporary pop out panel",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.7348851445895522,
+          0.26031068313953487
+        ],
+        [
+          0.9936829524253732,
+          0.9647483648255814
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · athena · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.7348851445895522,
+              0.26031068313953487
+            ],
+            [
+              0.9936829524253732,
+              0.9647483648255814
+            ]
+          ],
+          "comment": "move this out from the right panel and have a question mark icon in the bottom right corner of the graph and when I click on it then show these in a temporary pop out panel"
+        }
+      ],
+      "file": "1.png"
+    },
+    {
+      "comment": "The relationships is not showing/applying properly. I have reads and writes selected and see hardly any lines in the graph, and its not highlighting the applicable items and fading out the others as its supposed to?",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.00710995802238806,
+          0.08721384447674418
+        ],
+        [
+          0.9899428638059702,
+          0.9713390261627907
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · athena · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.00710995802238806,
+              0.08721384447674418
+            ],
+            [
+              0.9899428638059702,
+              0.9713390261627907
+            ]
+          ],
+          "comment": "The relationships is not showing/applying properly. I have reads and writes selected and see hardly any lines in the graph, and its not highlighting the applicable items and fading out the others as its supposed to?"
+        }
+      ],
+      "file": "2.png"
+    }
+  ]
+}

@@ -376,7 +376,7 @@ impl GraphView {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("project");
-        json!({"name":name,"generation":self.generation,"files":self.counts.0,"symbols":self.counts.1,"relationships":self.counts.2,"edge_kinds":self.kinds,"languages":langs,"overview_bytes":self.overview_bytes()})
+        json!({"name":name,"root":self.root.to_string_lossy(),"generation":self.generation,"files":self.counts.0,"symbols":self.counts.1,"relationships":self.counts.2,"edge_kinds":self.kinds,"languages":langs,"overview_bytes":self.overview_bytes()})
     }
     /// A practical first screen from memory only. Starts at the top of the module tree, then keeps
     /// opening the folder with the most *code* relationships (documentation links excluded) until
@@ -780,7 +780,126 @@ impl GraphView {
         }
         Ok(json!({"open":chain}))
     }
+    /// Node details plus an `info` block: path, type, size, last modified and connection counts.
     pub fn detail(&self, id: &str, source: bool) -> Result<Value> {
+        let mut v = self.detail_inner(id, source)?;
+        v["info"] = self.info(id, &v);
+        Ok(v)
+    }
+    /// Size and modification time from the working tree (never follows symlinks or leaves the root).
+    fn fs_facts(&self, path: &str) -> Value {
+        let rel = std::path::Path::new(path);
+        if rel
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return json!({});
+        }
+        let Ok(meta) = std::fs::symlink_metadata(self.root.join(rel)) else {
+            return json!({"missing": true});
+        };
+        if meta.file_type().is_symlink() {
+            return json!({"symlink": true});
+        }
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64);
+        json!({"size_bytes": meta.is_file().then_some(meta.len()), "modified_epoch": modified, "modified_utc": modified.map(utc_string)})
+    }
+    fn info(&self, id: &str, v: &Value) -> Value {
+        let Some((kind, rest)) = self.by_id(id) else {
+            return json!({});
+        };
+        let path = if kind == 's' {
+            v["path"].as_str().unwrap_or("").to_owned()
+        } else {
+            rest.to_owned()
+        };
+        let language = match kind {
+            's' => v["lang"].as_str().unwrap_or("").to_owned(),
+            'f' => self
+                .file_ix
+                .get(rest)
+                .map(|&f| self.files[f as usize].lang.clone())
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        let kind_label = match kind {
+            's' => v["kind"].as_str().unwrap_or("symbol").to_owned(),
+            'f' => "file".to_owned(),
+            _ => "folder".to_owned(),
+        };
+        let extension = std::path::Path::new(&path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_owned();
+        let mut info = json!({
+            "path": path,
+            "absolute_path": self.root.join(&path).to_string_lossy(),
+            "kind": kind_label,
+            "language": language,
+            "extension": extension,
+            "line": if kind == 's' { v["line"].clone() } else { Value::Null },
+            "qualified_name": if kind == 's' { v["qn"].clone() } else { Value::Null },
+        });
+        if let (Some(facts), Some(obj)) = (self.fs_facts(&path).as_object(), info.as_object_mut()) {
+            for (k, val) in facts {
+                obj.insert(k.clone(), val.clone());
+            }
+        }
+        let mut out: BTreeMap<String, u64> = BTreeMap::new();
+        let mut inn: BTreeMap<String, u64> = BTreeMap::new();
+        let scope = match kind {
+            's' => {
+                for (target, key) in [(&mut out, "outgoing"), (&mut inn, "incoming")] {
+                    if let Some(m) = v[key].as_object() {
+                        for (k, n) in m {
+                            target.insert(k.clone(), n.as_u64().unwrap_or(0));
+                        }
+                    }
+                }
+                "relationships of this symbol"
+            }
+            'f' => {
+                if let Some(&f) = self.file_ix.get(rest) {
+                    for e in &self.file_edges {
+                        let name = self.kinds[e.kind as usize].clone();
+                        if e.src == f {
+                            *out.entry(name).or_default() += e.n as u64;
+                        } else if e.dst == f {
+                            *inn.entry(name).or_default() += e.n as u64;
+                        }
+                    }
+                }
+                "cross-file relationships of this file"
+            }
+            _ => {
+                if let Some(d) = self.dir_of(rest) {
+                    for e in &self.file_edges {
+                        let (a, b) = (self.in_dir(e.src, d), self.in_dir(e.dst, d));
+                        let name = self.kinds[e.kind as usize].clone();
+                        if a && !b {
+                            *out.entry(name).or_default() += e.n as u64;
+                        } else if b && !a {
+                            *inn.entry(name).or_default() += e.n as u64;
+                        }
+                    }
+                    info["files"] = json!(self.dirs[d as usize].nfiles);
+                    info["symbols"] = json!(self.dirs[d as usize].nsyms);
+                }
+                "relationships crossing this folder's boundary"
+            }
+        };
+        if let (true, Some(&f)) = (kind == 'f', self.file_ix.get(rest)) {
+            info["symbols"] = json!(self.files[f as usize].symbols);
+        }
+        info["connections"] = json!({"outgoing": out, "incoming": inn, "scope": scope});
+        info
+    }
+    fn detail_inner(&self, id: &str, source: bool) -> Result<Value> {
         match self.by_id(id) {
             Some(('d', path)) => {
                 let d = self
@@ -1083,5 +1202,36 @@ pub fn route(
             view.links(&ids)
         }
         _ => Err(Error::new("NOT_FOUND", "unknown endpoint", 3)),
+    }
+}
+
+fn utc_string(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Howard Hinnant's civil-from-days algorithm.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} UTC",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+#[cfg(test)]
+mod info_tests {
+    #[test]
+    fn utc_string_formats_known_instants() {
+        assert_eq!(super::utc_string(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(super::utc_string(951_782_400), "2000-02-29 00:00:00 UTC");
+        assert_eq!(super::utc_string(1_700_000_000), "2023-11-14 22:13:20 UTC");
     }
 }
