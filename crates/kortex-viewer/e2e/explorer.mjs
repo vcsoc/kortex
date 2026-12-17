@@ -163,21 +163,24 @@ try {
   check("restoring the default filter removes the fading", await page.evaluate(() => !act.on));
   // ---- entry points highlighted on first load ----
   await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1800);
-  const ent = await page.evaluate(() => { const live = [...nodes.entries()].filter(([, n]) => !n.ghost && !n.wait); return {on: entry.on, chip: !document.getElementById("entryChip").classList.contains("hidden"), entries: entry.set.size, total: live.length, names: [...entry.set].slice(0, 6).map(id => nodes.get(id).d.name)}; });
+  const ent = await page.evaluate(() => { const live = [...nodes.entries()].filter(([, n]) => !n.ghost && !n.wait); return {on: entry.on, chip: document.getElementById("homeBtn").classList.contains("active"), entries: entry.set.size, total: live.length, names: [...entry.set].slice(0, 6).map(id => nodes.get(id).d.name)}; });
   check("the first view highlights a handful of main entry items and fades the rest", ent.on && ent.chip && ent.entries >= 3 && ent.entries <= 14 && ent.entries < ent.total, JSON.stringify(ent));
-  await page.click("#entryChip"); await page.waitForTimeout(100);
-  check("Show all brings everything back", await page.evaluate(() => !entry.on));
+  await page.evaluate(() => select([...entry.set][0])); await page.waitForTimeout(150);
+  check("the home button dims as soon as something is selected", await page.evaluate(() => !document.getElementById("homeBtn").classList.contains("active") && !entry.on));
+  await page.click("#homeBtn"); await page.waitForTimeout(2200);
+  const homed = await page.evaluate(() => { const r = cv.getBoundingClientRect(); project(); const inView = [...entry.set].every(id => { const n = nodes.get(id); return n && n.px > 0 && n.py > 0 && n.px < r.width && n.py < r.height; }); return {on: entry.on, active: document.getElementById("homeBtn").classList.contains("active"), sel, inView}; });
+  check("the home button returns to the top level with the entry points highlighted and in view", homed.on && homed.active && homed.sel === null && homed.inView, JSON.stringify(homed));
   await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1500);
   await page.evaluate(() => select([...entry.set][0])); await page.waitForTimeout(200);
   check("selecting something ends the entry-point emphasis", await page.evaluate(() => !entry.on));
   await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1500); await page.evaluate(() => clearEntry());
   // ---- up one level: button, radial menu item and Esc ----
-  await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1800); await page.evaluate(() => clearEntry());
-  check("no Up button while nothing is open", await page.evaluate(() => document.getElementById("upBtn").classList.contains("hidden")));
+  await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1800);
+  check("no Up button on the untouched first view", await page.evaluate(() => getComputedStyle(document.getElementById("upBtn")).display === "none"));
   const d1 = await page.evaluate(() => [...nodes.entries()].find(([, n]) => n.d.t === "d" && !n.ghost && n.d.files > 3)?.[0]);
   await page.evaluate(async id => { await expand(id); }, d1); await page.waitForTimeout(2200);
   const d2 = await page.evaluate(() => [...nodes.entries()].find(([id, n]) => n.d.t === "d" && !n.ghost && n.parent && n.d.files > 1)?.[0]);
-  check("Up button appears once something is open", await page.evaluate(() => !document.getElementById("upBtn").classList.contains("hidden")));
+  check("Up button appears once something is open", await page.evaluate(() => getComputedStyle(document.getElementById("upBtn")).display !== "none"));
   if (d2) { await page.evaluate(async id => { await expand(id); }, d2); await page.waitForTimeout(2200); }
   const depth = await page.evaluate(() => [...nodes.values()].filter(n => n.ghost).length);
   await page.mouse.click(40, 600); await page.keyboard.press("Escape"); await page.waitForTimeout(1500);
@@ -186,7 +189,11 @@ try {
   await page.click("#upBtn"); await page.waitForTimeout(1500);
   const afterTwo = await page.evaluate(() => [...nodes.values()].filter(n => n.ghost).length);
   check("the Up button goes up another level", afterTwo === Math.max(0, depth - 2), depth + " -> " + afterTwo);
-  if (afterTwo === 0) check("back at the top the folder is a plain icon again and the button is gone", await page.evaluate(id => !!nodes.get(id) && !nodes.get(id).ghost && document.getElementById("upBtn").classList.contains("hidden"), d1));
+  if (afterTwo === 0) {
+    check("back at the top the folder is a plain icon again and the button still offers the way up", await page.evaluate(id => !!nodes.get(id) && !nodes.get(id).ghost && getComputedStyle(document.getElementById("upBtn")).display !== "none", d1));
+    let clicks = 0; for (; clicks < 4; clicks++) { if (await page.evaluate(() => atHome())) break; await page.click("#upBtn"); await page.waitForTimeout(1800); }
+    check("clicking it again and again always ends at the highlighted top-level view, and the button goes away", await page.evaluate(() => atHome() && getComputedStyle(document.getElementById("upBtn")).display === "none"), clicks + " clicks");
+  }
   // radial menu offers it too
   await page.evaluate(async id => { await expand(id); }, d1); await page.waitForTimeout(2000);
   const kid = await page.evaluate(() => { const n = [...nodes.entries()].find(([, x]) => !x.ghost && !x.wait && x.parent); project(); const r = cv.getBoundingClientRect(); return n ? {x: r.left + n[1].px, y: r.top + n[1].py} : null; });
@@ -195,6 +202,48 @@ try {
     await page.keyboard.press("Escape"); await page.waitForTimeout(150);
     check("Esc closes the radial menu first without going up", await page.evaluate(() => document.getElementById("radial").classList.contains("hidden") && [...nodes.values()].some(n => n.ghost)));
   }
+  await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1500); await page.evaluate(() => clearEntry());
+  // ---- relationships pop-out, tooltips, screenshot, group colours, labels, Esc to the top ----
+  const relInfo = await page.evaluate(() => { const b = document.getElementById("relBtn").getBoundingClientRect(), l = document.getElementById("layerBtn").getBoundingClientRect(), s = document.getElementById("stage").getBoundingClientRect(); return {above: b.bottom <= l.top + 1, left: b.left - s.left < 30, noBar: !document.getElementById("filters"), rows: document.querySelectorAll("#kinds .relrow").length, kinds: META.edge_kinds.length, tips: [...document.querySelectorAll("#kinds .relrow")].every(r => r.dataset.tip && r.dataset.tip.length > 15)}; });
+  check("relationships button sits above the layers button; the top bar is gone; each row has a tooltip", relInfo.above && relInfo.left && relInfo.noBar && relInfo.rows === relInfo.kinds && relInfo.tips, JSON.stringify(relInfo));
+  await page.click("#relBtn"); await page.waitForTimeout(300);
+  check("the relationships pop-out opens and shows every kind", await page.evaluate(() => !document.getElementById("relPop").classList.contains("hidden") && document.getElementById("relPop").getBoundingClientRect().height > 100));
+  const toggled = await page.evaluate(() => { const k = META.edge_kinds[0], before = enabled.has(k); document.querySelector("#kinds .relrow").click(); return {before, after: enabled.has(k)}; });
+  check("clicking a relationship row shows or hides that kind", toggled.before !== toggled.after, JSON.stringify(toggled));
+  await page.click("#relDefault"); await page.waitForTimeout(200);
+  await page.mouse.click(900, 300); await page.waitForTimeout(100);
+  check("clicking the graph closes the relationships pop-out", await page.evaluate(() => document.getElementById("relPop").classList.contains("hidden")));
+  await page.hover("#shotBtn"); await page.waitForTimeout(700);
+  check("toolbar buttons have styled tooltips", await page.evaluate(() => { const t = document.getElementById("uiTip"); return t.classList.contains("show") && /Screenshot/.test(t.textContent); }));
+  await page.mouse.move(700, 500); await page.waitForTimeout(150);
+  const [download] = await Promise.all([page.waitForEvent("download", {timeout: 15000}), page.click("#shotBtn")]);
+  const fileName = download.suggestedFilename(), saved = await download.path(); const png = saved ? (await import("node:fs")).readFileSync(saved).subarray(0, 8) : Buffer.alloc(0);
+  check("the camera button downloads kortex-<project>-YYMMDD-HHmm.png", /^kortex-[A-Za-z0-9_]+-\d{6}-\d{4}\.png$/.test(fileName) && png.equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), fileName);
+  check("screenshot names replace spaces and symbols with underscores", await page.evaluate(() => { const old = META.name; META.name = "My App (v2) é"; const n = shotName(); META.name = old; return /^kortex-My_App_v2-\d{6}-\d{4}\.png$/.test(n); }));
+  const grp = await page.evaluate(() => { const counts = new Map(); for (const n of nodes.values()) if (n.grp && !n.ghost) counts.set(n.grp, (counts.get(n.grp) || 0) + 1); const multi = [...counts].filter(([, c]) => c >= 2).map(([g]) => groupColor(g)); const dirs = [...nodes.values()].filter(n => n.d.t === "d" && !n.ghost).map(n => nodeStyle(n.d).color); return {groups: multi.length, distinct: new Set(multi).size, dirsInPalette: dirs.every(c => GROUP_PAL.includes(c))}; });
+  check("items sit in several logical groups, each with its own colour (calm greens and purples)", grp.groups >= 3 && grp.distinct >= Math.min(grp.groups, 8) && grp.dirsInPalette, JSON.stringify(grp));
+  await page.click("#helpBtn"); await page.waitForTimeout(300);
+  const langs = await page.evaluate(() => [...document.querySelectorAll("#legendBody .leg-chip")].map(c => c.textContent));
+  check("the legend lists many languages including C, C++, C# and Java", ["c C", "c+ C++", "c# C#", "jv Java"].every(x => langs.includes(x)) && langs.length >= 20, langs.slice(0, 8).join(" | "));
+  await page.keyboard.press("Escape"); await page.waitForTimeout(100);
+  const names = await page.evaluate(async () => {
+    const id = [...nodes.entries()].find(([k, n]) => !n.ghost && edges.some(e => (e.a === k || e.b === k) && enabledKinds(e).length))?.[0]; await select(id); project();
+    const nb = new Set(); for (const e of edges) { if (e.a === id) nb.add(e.b); if (e.b === id) nb.add(e.a); }
+    const drawn = []; const o = CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText = function (t, ...r) { drawn.push([t, this.globalAlpha]); return o.call(this, t, ...r); }; paint(); CanvasRenderingContext2D.prototype.fillText = o;
+    const rc = cv.getBoundingClientRect(), selName = nodes.get(id).d.name, nbNames = [...nb].map(k => nodes.get(k)).filter(n => n && !n.ghost && !n.wait && n.px > 0 && n.py > 0 && n.px < rc.width && n.py < rc.height).map(n => n.d.name);
+    const selAlpha = Math.max(...drawn.filter(d => d[0] === selName).map(d => d[1]), 0), faded = nbNames.filter(nm => drawn.some(d => d[0] === nm && d[1] > 0.2 && d[1] < 0.9));
+    await select(null); return {selAlpha, neighbours: nbNames.length, fadedLabels: faded.length};
+  });
+  check("a selected item's name is solid and its connected items' names are shown half-faded", names.selAlpha >= 0.95 && names.neighbours > 0 && names.fadedLabels >= Math.ceil(names.neighbours * 0.8), JSON.stringify(names));
+  // Esc, pressed repeatedly, always ends at the top level
+  await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1500);
+  const dd = await page.evaluate(() => [...nodes.entries()].find(([, n]) => n.d.t === "d" && !n.ghost && n.d.files > 3)?.[0]);
+  await page.evaluate(async id => { await expand(id); }, dd); await page.waitForTimeout(2000);
+  await page.evaluate(() => { const k = [...nodes.entries()].find(([, n]) => !n.ghost && n.parent); if (k) select(k[0]); }); await page.waitForTimeout(300);
+  await page.mouse.click(40, 600);
+  let presses = 0; for (; presses < 10; presses++) { if (await page.evaluate(() => atHome())) break; await page.keyboard.press("Escape"); await page.waitForTimeout(1300); }
+  const top = await page.evaluate(() => ({home: atHome(), active: document.getElementById("homeBtn").classList.contains("active"), ghosts: [...nodes.values()].filter(n => n.ghost).length, upHidden: getComputedStyle(document.getElementById("upBtn")).display === "none"}));
+  check("pressing Esc repeatedly always returns to the top-level view", top.home && top.active && top.ghosts === 0 && top.upHidden && presses <= 6, JSON.stringify(top) + " after " + presses + " presses");
   await page.evaluate(async () => { await resetGraph(); }); await page.waitForTimeout(1500); await page.evaluate(() => clearEntry());
   // ---- search: docked, filenames, reveal, details, clear ----
   const startCount = await page.evaluate(async () => (await api("/api/start")).nodes.length);

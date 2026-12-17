@@ -1,0 +1,349 @@
+{
+  "id": "bea816aa-16a5-4ed6-ad0a-9cb5088fbc31",
+  "session": "01a27057-b5d8-73a4-ae85-00686a5a6d58",
+  "project": "/Users/chris/projects/vcsoc/kortex",
+  "deliverAs": "followUp",
+  "createdAt": "2026-12-17T18:20:16.137Z",
+  "items": [
+    {
+      "comment": "I like the background effect you've applied, but it all seems to have the same background color - I'd like the items placed in practical/logical groups each with their own background color.",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.0052763526119402986,
+          0.12770257994186046
+        ],
+        [
+          0.7516820195895523,
+          0.9697856104651162
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · athena · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.0052763526119402986,
+              0.12770257994186046
+            ],
+            [
+              0.7516820195895523,
+              0.9697856104651162
+            ]
+          ],
+          "comment": "I like the background effect you've applied, but it all seems to have the same background color - I'd like the items placed in practical/logical groups each with their own background color."
+        }
+      ],
+      "file": "1.png"
+    },
+    {
+      "comment": "can we add a \"relationships\" icon button above the layers button in the bottom left of the graph, that I can use to select/unselect what I want visible, and remove this line from here. Also on each of these can you add a tooltip explaining each one respectively.",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.0062179337686567165,
+          0.08320766715116279
+        ],
+        [
+          0.9488805970149253,
+          0.1288517441860465
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · athena · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.0062179337686567165,
+              0.08320766715116279
+            ],
+            [
+              0.9488805970149253,
+              0.1288517441860465
+            ]
+          ],
+          "comment": "can we add a \"relationships\" icon button above the layers button in the bottom left of the graph, that I can use to select/unselect what I want visible, and remove this line from here. Also on each of these can you add a tooltip explaining each one respectively."
+        }
+      ],
+      "file": "2.png"
+    },
+    {
+      "comment": "insert a camera icon that I can click to take a screenshot of the graph as it is rendered at the time I click this button. the png filename should default to kortex-<project name>-YYMMDD-HHmm.png (replace all spaces and characters in the project name with underscore)",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.09733558768656717,
+          0.04883720930232558
+        ],
+        [
+          0.11747901119402986,
+          0.07472292877906976
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · athena · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.09733558768656717,
+              0.04883720930232558
+            ],
+            [
+              0.11747901119402986,
+              0.07472292877906976
+            ]
+          ],
+          "comment": "insert a camera icon that I can click to take a screenshot of the graph as it is rendered at the time I click this button. the png filename should default to kortex-<project name>-YYMMDD-HHmm.png (replace all spaces and characters in the project name with underscore)"
+        }
+      ],
+      "file": "3.png"
+    },
+    {
+      "comment": "change this to a home icon button with tooltip, which is highlighted on load to show the main entry points are active, and remove the highlight on the button as soon as any item is selected, and if I click this home icon button then zoom the graph back out so these items are in view and highlighted. also if I keep pressing ESC it should eventually bring me back to this top level view",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.007045825559701493,
+          0.13441587936046512
+        ],
+        [
+          0.1919805270522388,
+          0.16984920058139535
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · kortex · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.007045825559701493,
+              0.13441587936046512
+            ],
+            [
+              0.1919805270522388,
+              0.16984920058139535
+            ]
+          ],
+          "comment": "change this to a home icon button with tooltip, which is highlighted on load to show the main entry points are active, and remove the highlight on the button as soon as any item is selected, and if I click this home icon button then zoom the graph back out so these items are in view and highlighted. also if I keep pressing ESC it should eventually bring me back to this top level view"
+        }
+      ],
+      "file": "4.png"
+    },
+    {
+      "comment": "also can you change the default color from this orange/yellow to more of a calm soft green/purple color",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.7431873833955224,
+          0.18351199127906978
+        ],
+        [
+          0.0248105177238806,
+          0.9509175145348837
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · kortex · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.7431873833955224,
+              0.18351199127906978
+            ],
+            [
+              0.0248105177238806,
+              0.9509175145348837
+            ]
+          ],
+          "comment": "also can you change the default color from this orange/yellow to more of a calm soft green/purple color"
+        }
+      ],
+      "file": "5.png"
+    },
+    {
+      "comment": "add a tooltip to each of these explaining these.",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.03583838619402985,
+          0.03961210029069767
+        ],
+        [
+          0.17408465485074626,
+          0.08185864825581396
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · kortex · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.03583838619402985,
+              0.03961210029069767
+            ],
+            [
+              0.17408465485074626,
+              0.08185864825581396
+            ]
+          ],
+          "comment": "add a tooltip to each of these explaining these."
+        }
+      ],
+      "file": "6.png"
+    },
+    {
+      "comment": "I'm clicking this but nothing is happening - this should eventually take me back to the top level items",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.6345848880597015,
+          0.13484284156976745
+        ],
+        [
+          0.7475833722014925,
+          0.17424146075581395
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · kortex · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.6345848880597015,
+              0.13484284156976745
+            ],
+            [
+              0.7475833722014925,
+              0.17424146075581395
+            ]
+          ],
+          "comment": "I'm clicking this but nothing is happening - this should eventually take me back to the top level items"
+        }
+      ],
+      "file": "7.png"
+    },
+    {
+      "comment": "I've enabled/activated this but nothing is happening",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.01234258395522388,
+          0.8305368822674418
+        ],
+        [
+          0.20907765858208954,
+          0.9099200581395349
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · kortex · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.01234258395522388,
+              0.8305368822674418
+            ],
+            [
+              0.20907765858208954,
+              0.9099200581395349
+            ]
+          ],
+          "comment": "I've enabled/activated this but nothing is happening"
+        }
+      ],
+      "file": "8.png"
+    },
+    {
+      "comment": "can you expand this with more languages, like c, c++, c#, java, etc",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.5321886660447761,
+          0.3550735828488372
+        ],
+        [
+          0.7382462686567164,
+          0.43820403343023256
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · kortex · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.5321886660447761,
+              0.3550735828488372
+            ],
+            [
+              0.7382462686567164,
+              0.43820403343023256
+            ]
+          ],
+          "comment": "can you expand this with more languages, like c, c++, c#, java, etc"
+        }
+      ],
+      "file": "9.png"
+    },
+    {
+      "comment": "when I select an item it should also show the names of the connecting items but they can be half-faded so the mail selected item is more easily identifiable",
+      "kind": "rectangle",
+      "points": [
+        [
+          0.2496064598880597,
+          0.2267078488372093
+        ],
+        [
+          0.556582322761194,
+          0.6229242369186047
+        ]
+      ],
+      "width": 1920,
+      "height": 1232,
+      "source": "Kortex / Graph explorer · kortex · whole application",
+      "marks": [
+        {
+          "kind": "rectangle",
+          "points": [
+            [
+              0.2496064598880597,
+              0.2267078488372093
+            ],
+            [
+              0.556582322761194,
+              0.6229242369186047
+            ]
+          ],
+          "comment": "when I select an item it should also show the names of the connecting items but they can be half-faded so the mail selected item is more easily identifiable"
+        }
+      ],
+      "file": "10.png"
+    }
+  ]
+}

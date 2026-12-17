@@ -34,7 +34,7 @@ canvas{width:100%;height:100%;display:block;cursor:grab}canvas.drag{cursor:grabb
 button.icon{display:inline-flex;align-items:center;justify-content:center;padding:4px 7px}
 button.on{background:#1f3b66;border-color:var(--acc)}
 
-.hidden{display:none}
+.hidden{display:none!important}
 
 #menu{position:absolute;left:8px;top:44px;z-index:30;min-width:230px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 10px 30px #000a}
 #menu button{display:flex;justify-content:space-between;gap:16px;width:100%;text-align:left;border:0;background:transparent;padding:7px 10px;border-radius:5px}
@@ -142,13 +142,34 @@ button.on{background:#1f3b66;border-color:var(--acc)}
 .layer .sw.dot{border:2px dashed currentColor;background:none;border-radius:50%}
 .layer b{display:block}.layer small{color:var(--mute);display:block;line-height:1.35}
 
-#focusChip{position:absolute;left:14px;top:12px;z-index:20;background:#161c28ee;border:1px solid var(--acc);border-radius:16px;padding:4px 12px;font-size:12px;color:var(--fg)}
+#focusChip{position:absolute;left:60px;top:15px;z-index:20;background:#161c28ee;border:1px solid var(--acc);border-radius:16px;padding:4px 12px;font-size:12px;color:var(--fg)}
 #focusChip b{color:var(--acc);font-weight:600}
-#entryChip{position:absolute;left:14px;top:12px;z-index:20;background:#161c28ee;border:1px solid #ffd479;border-radius:16px;padding:4px 12px;font-size:12px;color:var(--fg)}
-#entryChip b{color:#ffd479;font-weight:600}
+
+
 .rwhy{color:#9fb3d9;font-size:11.5px}
 #results h2{margin:12px 0 4px;font-size:13px;letter-spacing:.02em}
 
 #upBtn{position:absolute;right:14px;top:12px;z-index:21;display:inline-flex;align-items:center;gap:7px;background:#161c28ee;border:1px solid var(--line);border-radius:16px;padding:5px 12px;font-size:12px;color:var(--fg);box-shadow:0 4px 14px #0008}
 #upBtn:hover{border-color:var(--acc)}
 #upBtn kbd{font:inherit;font-size:10.5px;color:var(--mute);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+
+/* ---- relationships pop-out ---- */
+#relBtn{position:absolute;left:14px;bottom:58px;z-index:30;width:36px;height:36px;border-radius:9px;padding:0;display:inline-flex;align-items:center;justify-content:center;background:#161c28;color:var(--fg);border:1px solid var(--line);box-shadow:0 4px 14px #0009}
+#relBtn:hover,#relBtn[aria-expanded=true]{border-color:var(--acc);color:#fff;background:#1d2840}
+#relPop{position:absolute;left:14px;bottom:104px;z-index:29;width:min(380px,calc(100% - 28px));max-height:calc(100% - 130px);overflow:auto;background:#0f131cf5;border:1px solid var(--line);border-radius:12px;padding:10px 12px;box-shadow:0 10px 30px #000b;transform-origin:bottom left;animation:layerUp .2s cubic-bezier(.2,.9,.3,1.1)}
+#relPop .lhead{display:flex;align-items:center;justify-content:space-between;font-weight:700;margin-bottom:2px}
+#relPop .relbtns button{font-size:11px;padding:1px 8px;margin-left:4px;font-weight:400}
+#relPop .rhint{color:var(--mute);font-size:12px;margin-bottom:6px}
+#kinds{display:flex;flex-direction:column;gap:3px}
+.pill.relrow{display:flex;flex-direction:column;align-items:flex-start;gap:0;width:100%;border-radius:8px;padding:5px 10px;text-align:left;text-decoration:none!important;letter-spacing:.02em}
+.pill.relrow b{font-weight:600;font-size:12px}
+.pill.relrow small{color:var(--mute);font-size:11px;line-height:1.3;white-space:normal}
+.pill.relrow:not(.on){opacity:.45;border-style:dashed}
+.pill.relrow.on small{color:#c3cadb}
+/* ---- home, up, tooltips ---- */
+#homeBtn{position:absolute;left:14px;top:12px;z-index:20;width:36px;height:36px;border-radius:50%;padding:0;display:inline-flex;align-items:center;justify-content:center;background:#161c28ee;color:var(--mute);border:1px solid var(--line);box-shadow:0 4px 14px #0008}
+#homeBtn:hover{color:#fff;border-color:#c4b5fd}
+#homeBtn.active{color:#fff;border-color:#c4b5fd;background:#2a2447;box-shadow:0 0 0 3px #c4b5fd33,0 0 16px #c4b5fd66}
+#uiTip{position:fixed;z-index:100;left:0;top:0;max-width:300px;background:#05070bf5;color:var(--fg);border:1px solid #3a4258;border-radius:8px;padding:7px 11px;font-size:12px;line-height:1.4;pointer-events:none;box-shadow:0 8px 24px #000c;opacity:0;transform:translateY(3px);transition:opacity .12s,transform .12s;visibility:hidden}
+#uiTip.show{opacity:1;transform:none;visibility:visible}
+.leg-chip.off{opacity:.38;border-style:dashed}

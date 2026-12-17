@@ -3,10 +3,66 @@ const KEY = new URLSearchParams(location.search).get("k") || "";
 const TAURI = window.__TAURI__ && window.__TAURI__.core ? window.__TAURI__.core.invoke : null;
 let REPO = null;
 const $ = id => document.getElementById(id);
-const PAL = ["#6aa9ff","#ff9f6a","#7ddc8a","#e07be0","#f2d45c","#5fd6d6","#ff6a8b","#a68bff","#b0c25a","#d49a6a","#6ac2a0","#c0c7d8"];
+const PAL = ["#7fc8a9","#a78bfa","#8fb8de","#c4a7e7","#9fd8c0","#b8a9e8","#7dc4c4","#d2a8d9","#9ccf9c","#8aa6e0","#c9b6e4","#86c9a0"];
 const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
 const colorOf = s => PAL[hash(s || "") % PAL.length];
 const EDGE_COL = {CALLS:"#6aa9ff",IMPORTS:"#7ddc8a",INHERITS:"#e07be0",IMPLEMENTS:"#c58bff",USES_TYPE:"#f2d45c",REFERENCES:"#8a94a8",READS:"#5fd6d6",WRITES:"#ff6a8b",DOCUMENTS:"#ff9f6a",SPECIFIES:"#ffb36a",MENTIONS:"#9a8a6a",LINKS_TO:"#d49a6a",CONFIGURES:"#b0c25a",SATISFIES:"#6ac2a0",VERIFIES:"#4ad66a",TESTS:"#4ad66a"};
+// Logical groups: items sharing a path prefix. The prefix depth adapts so there are enough groups to be
+// useful (about 6 to 16), and each group keeps its own calm colour for its folders and its soft background.
+const GROUP_PAL = ["#6fcf97","#a78bfa","#5fb3b3","#e0a3e8","#93b8f5","#9ccf8a","#c084fc","#69c2a8","#818cf8","#d8a7f0","#86d9a5","#b4a0f5","#7dd3c0","#8fd6b2"];
+let groupDepth = 1; const groupColors = new Map();
+const groupPrefix = (d, depth) => { const p = (d.path || "").split("/").filter(Boolean); return p.slice(0, Math.min(depth, p.length)).join("/"); };
+const groupColor = name => { if (!name) return "#8a94a8"; let c = groupColors.get(name); if (!c) { c = GROUP_PAL[groupColors.size % GROUP_PAL.length]; groupColors.set(name, c); } return c; };
+// Groups are communities: items that are densely linked to each other (greedy modularity, "Louvain"),
+// which is what makes a group practical to read. With too few links (documents, tiny projects) the
+// folder path decides instead. A group keeps its name, and so its colour, while its members stay the same.
+function regroup() {
+  const live = [...nodes.entries()].filter(([, n]) => !n.ghost && n.d.t !== "x");
+  const idx = new Map(live.map(([id], i) => [id, i])), N = live.length;
+  const adj = Array.from({length: N}, () => new Map()); let m2 = 0;
+  for (const e of edges) {
+    if (e.ext) continue; const a = idx.get(e.a), b = idx.get(e.b); if (a === undefined || b === undefined || a === b) continue;
+    const w = 1 + Math.log2(1 + e.n); adj[a].set(b, (adj[a].get(b) || 0) + w); adj[b].set(a, (adj[b].get(a) || 0) + w); m2 += 2 * w;
+  }
+  let comm = live.map((_, i) => i);
+  if (m2 > 0) {
+    const deg = adj.map(m => [...m.values()].reduce((t, w) => t + w, 0)), tot = deg.slice();
+    for (let pass = 0; pass < 12; pass++) {
+      let moved = false;
+      for (let i = 0; i < N; i++) {
+        const ci = comm[i], to = new Map(); for (const [j, w] of adj[i]) to.set(comm[j], (to.get(comm[j]) || 0) + w);
+        tot[ci] -= deg[i]; let best = ci, bestGain = (to.get(ci) || 0) - tot[ci] * deg[i] / m2;
+        for (const [c, w] of to) { const gain = w - tot[c] * deg[i] / m2; if (gain > bestGain + 1e-9 || (Math.abs(gain - bestGain) <= 1e-9 && c < best && c !== ci && gain > (to.get(ci) || 0) - tot[ci] * deg[i] / m2 - 1e-9)) { best = c; bestGain = gain; } }
+        tot[best] += deg[i]; if (best !== ci) { comm[i] = best; moved = true; }
+      }
+      if (!moved) break;
+    }
+  }
+  const members = new Map(); comm.forEach((c, i) => (members.get(c) || members.set(c, []).get(c)).push(i));
+  let groups = [...members.values()].filter(m => m.length >= 2).sort((x, y) => y.length - x.length);
+  if (groups.length < 3) { // too few links to tell: fall back to the folder each item lives under
+    let depth = 1, best = -1;
+    for (let k = 1; k <= 5; k++) {
+      const c = new Map(); for (const [, n] of live) { const g = groupPrefix(n.d, k) || "."; c.set(g, (c.get(g) || []).concat([0])); }
+      const multi = [...c.values()].filter(v => v.length >= 2), score = Math.min(multi.length, 12) * 10000 + multi.reduce((t, v) => t + v.length, 0);
+      if (score > best) { best = score; depth = k; }
+    }
+    groupDepth = depth; const byPath = new Map(); live.forEach(([, n], i) => { const g = groupPrefix(n.d, depth) || "."; (byPath.get(g) || byPath.set(g, []).get(g)).push(i); });
+    groups = [...byPath.values()].filter(m => m.length >= 2).sort((x, y) => y.length - x.length);
+  }
+  groups = groups.slice(0, 14); // the rest stay ungrouped rather than becoming a rainbow
+  const used = new Set(), names = new Map();
+  for (const m of groups) { // reuse the name most members already had
+    const tally = new Map(); for (const i of m) { const g = live[i][1].grp; if (g && !used.has(g)) tally.set(g, (tally.get(g) || 0) + 1); }
+    let name = null, top = 0; for (const [g, c] of tally) if (c > top) { top = c; name = g; }
+    if (!name) name = "g" + (++groupSeq); used.add(name); names.set(m, name);
+  }
+  // Colours are handed out among the groups on screen, so no two of them share one while the palette lasts.
+  const taken = new Set(); for (const name of names.values()) { let c = groupColors.get(name); if (!c || taken.has(c)) { c = GROUP_PAL.find(x => !taken.has(x)) || GROUP_PAL[taken.size % GROUP_PAL.length]; groupColors.set(name, c); } taken.add(c); }
+  for (const n of nodes.values()) n.grp = n.d.t === "x" ? "external" : null;
+  for (const [m, name] of names) for (const i of m) live[i][1].grp = name;
+}
+let groupSeq = 0;
 const ecol = k => EDGE_COL[k] || "#8a94a8";
 let detailFor = {id:null, d:null};
 let DEMO = false; // tutorial mode: a built-in demo graph answers every request (see tour.js)
@@ -40,9 +96,10 @@ const LANG_STYLE = {
   sql: ["#e0b050", "sq"], json: ["#b0c25a", "{}"], yaml: ["#c58bff", "ym"], toml: ["#9a8a6a", "tm"], markdown: ["#c0c7d8", "md"], html: ["#ff9f6a", "<>"],
   rst: ["#c0c7d8", "rt"], asciidoc: ["#c0c7d8", "ad"], text: ["#8a94a8", "tx"], document: ["#d49a6a", "dc"], gdscript: ["#6ac2a0", "gd"], godot: ["#6ac2a0", "gt"],
 };
+const LANG_NAMES = {cpp: "C++", csharp: "C#", c: "C", java: "Java", javascript: "JavaScript", typescript: "TypeScript", python: "Python", rust: "Rust", go: "Go", kotlin: "Kotlin", swift: "Swift", scala: "Scala", ruby: "Ruby", php: "PHP", lua: "Lua", bash: "Shell", dart: "Dart", zig: "Zig", sql: "SQL", json: "JSON", yaml: "YAML", toml: "TOML", markdown: "Markdown", html: "HTML", rst: "reStructuredText", asciidoc: "AsciiDoc", text: "Plain text", document: "Office/PDF document", gdscript: "GDScript", godot: "Godot resource"};
 function nodeStyle(d) {
   if (d.t === "x") return {color: "#b9a6ff", glyph: "↗"};
-  if (d.t === "d") return {color: colorOf((d.path || "").split("/")[0])};
+  if (d.t === "d") return {color: groupColor(groupPrefix(d, groupDepth))};
   if (d.t === "f") { const l = LANG_STYLE[d.lang]; return {color: l ? l[0] : colorOf(d.lang), tag: l ? l[1] : ""}; }
   const k = KIND_STYLE[d.kind]; return {color: k ? k.c : colorOf(d.kind), glyph: k ? k.g : "•"};
 }
@@ -102,7 +159,7 @@ function addNodes(list, near, parent) {
   return n;
 }
 // An item's area: its top-level folder (symbols and files share their file's), or "external".
-const groupOf = d => d.t === "x" ? "external" : ((d.path || "").split("/")[0] || null);
+const groupOf = d => d.t === "x" ? "external" : (groupPrefix(d, groupDepth) || null);
 const NODE_SCALE = 0.7; // overall icon size
 function radius(d) { return NODE_SCALE * (d.t === "d" ? 9 + Math.min(14, Math.sqrt(d.files || 1)) : d.t === "f" ? 8 + Math.min(7, Math.sqrt(d.deg || 0) * 0.8) : 7 + Math.min(8, Math.sqrt(d.deg || 0) * 0.7)); }
 function removeNode(id) {
@@ -163,7 +220,7 @@ async function showNeighbors(id) {
   const r = await api("/api/neighbors", {id});
   const fresh = r.nodes.filter(n => !nodes.has(n.id)), list = [];
   addNodes(fresh, {x:nd.x, y:nd.y, z:nd.z || 0}, null); for (const n of fresh) list.push(n.id);
-  added.set(id, (added.get(id) || []).concat(list));
+  added.set(id, (added.get(id) || []).concat(list)); if (list.length) { expandStack.push("n:" + id); updateUp(); }
   setFocus(id, [id]);
   flash(r.nodes.length + " neighbours" + (r.total > r.nodes.length ? " of " + r.total + " (strongest shown)" : "") + ", " + fresh.length + " new");
   side();
@@ -253,7 +310,7 @@ const layoutAnim = {t0: 0, dur: 650, on: false};
 const REDUCED_MOTION = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const easeOut = t => 1 - Math.pow(1 - t, 3);
 function relayout(opts) {
-  opts = opts || {};
+  opts = opts || {}; regroup();
   const live = [...nodes.values()].filter(n => !n.ghost), now = performance.now();
   if (!live.length) { layoutHeat = 0; return; }
   const pending = live.some(n => n.wait);
@@ -341,6 +398,7 @@ function project() {
 const entry = {on: false, set: new Set()};
 const ENTRY_FILE = /^(readme|index|main|app|lib|mod|package|cargo|pyproject|go|makefile|dockerfile|docker-compose|setup|manage|server|overview|introduction|summary)(\.|$)/i;
 function computeEntry() {
+  regroup();
   const live = [...nodes.entries()].filter(([, n]) => !n.ghost); // nodes may still be waiting for their first layout
   const depth = d => (d.path || "").split("/").filter(Boolean).length;
   const base = d => (d.path || d.name || "").split("/").pop();
@@ -352,10 +410,11 @@ function computeEntry() {
   picked.sort((a, b) => score(b[1].d) - score(a[1].d));
   entry.set = new Set(picked.slice(0, 14).map(([id]) => id));
   entry.on = entry.set.size > 0 && entry.set.size < live.length;
-  const chip = $("entryChip"); if (chip) chip.classList.toggle("hidden", !entry.on);
+  syncHome();
   draw();
 }
-function clearEntry() { if (!entry.on) return; entry.on = false; $("entryChip").classList.add("hidden"); draw(); }
+function syncHome() { const b = $("homeBtn"); if (b) { b.classList.toggle("active", entry.on); b.setAttribute("aria-pressed", String(entry.on)); } updateUp(); }
+function clearEntry() { if (!entry.on) return; entry.on = false; syncHome(); draw(); }
 // ---- focus: after opening a folder/file, only what it contains and links to stays bright ----
 const focus = {on: false, root: null, kids: new Set(), set: new Set(), fit: false};
 function recomputeFocus() {
@@ -426,13 +485,14 @@ function drawGroupBackgrounds(r, now) {
     if (n.px < -200 || n.py < -200 || n.px > r.width + 200 || n.py > r.height + 200) continue;
     const dim = (sel && id !== sel && !(nodes.get(sel) && nodes.get(sel).grp === n.grp)) || (focus.on && !focus.set.has(id)) || (entry.on && !entry.set.has(id));
     const born = n.born === undefined ? 1 : Math.min(1, Math.max(0, (now - n.born) / 600)), depthFade = mode3d ? 1 - 0.6 * Math.min(1, Math.max(0, (n.pd - (depthSm ? depthSm.min : 0)) / Math.max(1, depthSm ? depthSm.max - depthSm.min : 1))) : 1;
-    ctx.globalAlpha = (dim ? 0.03 : 0.17) * born * depthFade;
+    ctx.globalAlpha = (dim ? 0.03 : 0.22) * born * depthFade;
     const size = Math.max(70, Math.min(260, 120 * Math.min(1.6, Math.max(0.5, cam.k)))) * (mode3d ? n.ps : 1) * (n.d.t === "d" ? 1.25 : 1);
-    ctx.drawImage(blob(colorOf(n.grp)), n.px - size, n.py - size, size * 2, size * 2);
+    ctx.drawImage(blob(groupColor(n.grp)), n.px - size, n.py - size, size * 2, size * 2);
   }
   ctx.restore();
 }
 function paint() {
+  updateUp();
   const r = cv.getBoundingClientRect(); ctx.clearRect(0, 0, r.width, r.height);
   const zoomText = "Zoom " + Math.round(cam.k * 100) + "%"; if (zoomText !== lastZoom) { lastZoom = zoomText; $("zoom").textContent = zoomText; }
   if (!META) return;
@@ -476,10 +536,11 @@ function paint() {
   for (const [id, nd] of order) {
     const x = nd.px, y = nd.py; if (x < -40 || y < -40 || x > r.width + 40 || y > r.height + 40) continue;
     const hl = act.on && act.top[id], quiet = entry.on && !entry.set.has(id) && !sel && !focus.on && !matches.has(id), dim = (sel && !nbr.has(id)) || (focus.on && !focus.set.has(id) && id !== sel) || (act.on && !hl && id !== sel && !matches.has(id)), rad = Math.max(2.5, nd.r * Math.min(1.5, Math.max(0.55, cam.k)) * nd.ps), st = nodeStyle(nd.d), b = born(nd);
+    if (nd.d.t === "d" && nd.grp) st.color = groupColor(nd.grp);
     if (b < 1) animating = true;
     nd.pr = rad;
     ctx.globalAlpha = (dim ? 0.12 : quiet ? 0.3 : 1) * fade(nd) * b; ctx.fillStyle = st.color;
-    if (entry.on && entry.set.has(id) && !dim) { ctx.save(); ctx.globalAlpha = 0.55 * fade(nd) * b; ctx.strokeStyle = "#ffd479"; ctx.lineWidth = 2; ctx.shadowColor = "#ffd479"; ctx.shadowBlur = 14; ctx.beginPath(); ctx.arc(x, y, rad * (nd.d.t === "s" ? 1 : 1.45) + 5, 0, 6.283); ctx.stroke(); ctx.restore(); }
+    if (entry.on && entry.set.has(id) && !dim) { ctx.save(); ctx.globalAlpha = 0.55 * fade(nd) * b; ctx.strokeStyle = "#c4b5fd"; ctx.lineWidth = 2; ctx.shadowColor = "#c4b5fd"; ctx.shadowBlur = 14; ctx.beginPath(); ctx.arc(x, y, rad * (nd.d.t === "s" ? 1 : 1.45) + 5, 0, 6.283); ctx.stroke(); ctx.restore(); }
     if (hl && !dim) { // halo in the colour of the chosen relationship this item has most of
       ctx.save(); ctx.globalAlpha = 0.9 * fade(nd) * b; ctx.strokeStyle = ecol(hl[0]); ctx.lineWidth = 3; ctx.shadowColor = ecol(hl[0]); ctx.shadowBlur = 10;
       ctx.beginPath(); ctx.arc(x, y, rad * (nd.d.t === "s" ? 1 : 1.45) + 4, 0, 6.283); ctx.stroke(); ctx.restore();
@@ -504,8 +565,16 @@ function paint() {
     }
     ctx.textAlign = "left";
     const lab = mode3d ? clamp01((fade(nd) - 0.35) / 0.25) : 1; // fades out with distance instead of popping
-    const wanted = !dim && (nd.d.t === "d" || nd.d.t === "x" || hl || (entry.on && entry.set.has(id)) || id === sel || id === hover || matches.has(id) || nbr.has(id) || cam.k > 1.4 || nodes.size < 60);
-    if (wanted && lab > 0.02) { ctx.globalAlpha = Math.max(0.5, fade(nd)) * lab * b; ctx.fillStyle = "#dfe5f1"; ctx.font = Math.round(11 * (mode3d ? Math.min(1.4, Math.max(0.8, nd.ps)) : 1)) + "px system-ui"; ctx.fillText(nd.d.name, x + rad * 1.25 + 3, y + 4); }
+    const isSel = id === sel, isNbr = !!sel && !isSel && nbr.has(id);
+    const wanted = !dim && (nd.d.t === "d" || nd.d.t === "x" || hl || (entry.on && entry.set.has(id)) || isSel || id === hover || matches.has(id) || nbr.has(id) || cam.k > 1.4 || nodes.size < 60);
+    if (wanted && (lab > 0.02 || isNbr || isSel)) {
+      // The selected item's name is full strength and bold; the names of what it connects to stay readable but half faded.
+      ctx.globalAlpha = isSel ? b : isNbr ? 0.55 * b : Math.max(0.5, fade(nd)) * lab * b; ctx.fillStyle = isSel ? "#ffffff" : "#dfe5f1";
+      const size = Math.round((isSel ? 13 : 11) * (mode3d ? Math.min(1.4, Math.max(0.8, nd.ps)) : 1));
+      ctx.font = (isSel ? "600 " : "") + size + "px system-ui";
+      if (isSel) { ctx.lineWidth = 3; ctx.strokeStyle = "#0b0e14"; ctx.lineJoin = "round"; ctx.strokeText(nd.d.name, x + rad * 1.25 + 3, y + 4); }
+      ctx.fillText(nd.d.name, x + rad * 1.25 + 3, y + 4);
+    }
     ctx.textAlign = "center";
   }
   ctx.textAlign = "left"; ctx.globalAlpha = 1;
@@ -863,22 +932,53 @@ function buildLegend() {
   body.append(el("h3", "Folders and files"));
   body.append(row(svg(ICON_D.folder, "#ff9f6a", ICON_D.folderEdge), "Folder (colour = top-level area)"));
   body.append(row(svg(ICON_D.file, "#4f8cff", ICON_D.fold), "File (colour and tag = language)"));
-  const langs = Object.keys((META && META.languages) || {}).filter(l => LANG_STYLE[l]);
-  if (langs.length) { const w = el("div", undefined, "leg-langs"); for (const l of langs) { const c = el("span", LANG_STYLE[l][1] + " " + l, "leg-chip"); c.style.borderColor = LANG_STYLE[l][0]; c.style.color = LANG_STYLE[l][0]; w.append(c); } body.append(w); }
+  // Every supported language: those in this project in full colour, the rest dimmed.
+  const present = new Set(Object.keys((META && META.languages) || {}));
+  body.append(el("h3", "Languages"));
+  const w = el("div", undefined, "leg-langs");
+  for (const l of Object.keys(LANG_STYLE).sort((x, y) => (present.has(y) - present.has(x)) || x.localeCompare(y))) {
+    const here = present.has(l), c = el("span", LANG_STYLE[l][1] + " " + (LANG_NAMES[l] || l), "leg-chip" + (here ? "" : " off"));
+    c.style.borderColor = LANG_STYLE[l][0]; c.style.color = LANG_STYLE[l][0]; c.dataset.tip = (LANG_NAMES[l] || l) + (here ? ": present in this project" : ": supported, not found in this project"); w.append(c);
+  }
+  body.append(w);
   body.append(el("h3", "Symbols (circles)"));
   for (const k of Object.keys(KIND_STYLE)) body.append(row(dot(k), KIND_STYLE[k].n));
 }
 // Relationship filters as colour pills: click to toggle a kind on or off.
 function setPill(k, on) { const p = pills.get(k); if (!p) return; p.classList.toggle("on", on); p.setAttribute("aria-pressed", String(on)); on ? enabled.add(k) : enabled.delete(k); }
+const KIND_TIP = {
+  CALLS: "A function or method calls another one. The most common kind of dependency.",
+  IMPORTS: "A file imports, includes or requires another file or module (import, use, require, #include).",
+  INHERITS: "A class extends or derives from another class.",
+  IMPLEMENTS: "A class implements an interface or trait.",
+  USES_TYPE: "A symbol uses a type in its signature, fields or variables.",
+  REFERENCES: "A symbol mentions another by name without calling it (a weaker link than a call).",
+  READS: "Code reads a variable or field, or reads from a database table or view.",
+  WRITES: "Code assigns to a variable or field, or writes to a database table (INSERT, UPDATE, DELETE).",
+  CONFIGURES: "A configuration key or file points at code or a path.",
+  DOCUMENTS: "A document section describes a piece of code.",
+  SPECIFIES: "A requirement or specification says how a piece of code must behave.",
+  MENTIONS: "A document mentions code, a path or a name in passing (weaker than Documents).",
+  LINKS_TO: "A document links to another document or file in the project.",
+  SATISFIES: "Code is marked as satisfying a requirement.",
+  VERIFIES: "A test verifies a requirement or behaviour.",
+  DEPENDS_ON: "A module or package depends on another one.",
+  EXPORTS: "A module exports a symbol for others to use.",
+};
+const kindTip = k => KIND_TIP[k] || k + " relationships";
+// Relationship filters live in a pop-out (bottom-left): click a row to show or hide that kind of line.
 function buildKindControls() {
   $("kinds").replaceChildren(); pills.clear();
   for (const k of META.edge_kinds) {
-    const p = el("button", k, "pill"); p.type = "button"; p.style.setProperty("--c", ecol(k)); p.title = "Show or hide " + k + " relationships";
+    const p = el("button", undefined, "pill relrow"); p.type = "button"; p.style.setProperty("--c", ecol(k)); p.dataset.tip = kindTip(k);
+    p.append(el("b", k), el("small", kindTip(k)));
     p.onclick = () => { setPill(k, !enabled.has(k)); $("docs").classList.toggle("on", [...DOC_KINDS].some(x => enabled.has(x))); filtersChanged(); };
     pills.set(k, p); $("kinds").append(p); setPill(k, enabled.has(k));
   }
   $("docs").classList.toggle("on", [...DOC_KINDS].some(x => enabled.has(x)));
 }
+function setAllKinds(on) { for (const k of META.edge_kinds) setPill(k, on); $("docs").classList.toggle("on", [...DOC_KINDS].some(x => enabled.has(x))); filtersChanged(); }
+function setDefaultKinds() { for (const k of META.edge_kinds) setPill(k, !DOC_KINDS.has(k)); $("docs").classList.toggle("on", false); filtersChanged(); }
 async function pickProject() {
   const r = await TAURI("projects"); const p = $("picker"); p.replaceChildren(el("h2", "Choose an indexed project"));
   if (!r.rows.length) p.append(el("div", "No indexed projects yet. Run kortex index in a project first.", "k"));
@@ -897,8 +997,14 @@ if (!TAURI) $("projects").style.display = "none";
 
 // ---- up one level: undo the most recent opening (button, radial menu item, or Esc) ----
 let expandStack = [];
-const canGoUp = () => [...nodes.values()].some(n => n.ghost);
-function updateUp() { const b = $("upBtn"); if (b) b.classList.toggle("hidden", !canGoUp()); }
+const canGoUp = () => [...nodes.values()].some(n => n.ghost) || expandStack.some(levelValid);
+const levelValid = l => l.startsWith("n:") ? added.has(l.slice(2)) : !!(nodes.get(l) && nodes.get(l).ghost);
+const atHome = () => entry.on && !sel && !focus.on && !expandStack.some(levelValid) && !canGoUp();
+function updateUp() {
+  const b = $("upBtn"); if (!b) return; const hide = !META || atHome();
+  b.classList.toggle("hidden", hide);
+  const label = $("upLabel"); if (label) label.textContent = expandStack.some(levelValid) || sel || focus.on ? "Up one level" : "Back to top level";
+}
 // Collapse one opened folder/file back into its icon; if it sat inside another opened one, return to that level's focus.
 function collapseLevel(id) {
   const parent = replaced.get(id) && replaced.get(id).parent; collapse(id);
@@ -906,13 +1012,24 @@ function collapseLevel(id) {
   if (p && p.ghost) setFocus(parent, [...p.kids]); else glideTo(id, 0.6);
   updateUp(); return true;
 }
+// Back to the first view: everything closed, nothing selected, the main entry points highlighted and in view.
+async function goHome() {
+  closeRadial(); clearFocus();
+  if (atHome()) { fit(true); return; }
+  await resetGraph(); // a fresh start view; resetGraph computes the entry points and frames them
+}
 function goUp() {
   const ghost = id => { const n = id && nodes.get(id); return n && n.ghost ? n : null; };
   if (focus.on && ghost(focus.root)) return collapseLevel(focus.root);
   const s = sel && nodes.get(sel); if (s && ghost(s.parent)) return collapseLevel(s.parent);
-  while (expandStack.length) { const id = expandStack.pop(); if (ghost(id)) return collapseLevel(id); }
+  while (expandStack.length) {
+    const l = expandStack.pop();
+    if (l.startsWith("n:")) { const id = l.slice(2); if (added.has(id)) { clearFocus(); hideNeighbors(id); if (nodes.has(id)) glideTo(id, 0.6); updateUp(); return true; } continue; }
+    if (ghost(l)) return collapseLevel(l);
+  }
   const any = [...nodes.entries()].find(([, n]) => n.ghost); if (any) return collapseLevel(any[0]);
-  if (sel) { select(null); return true; }
+  if (sel) { select(null); updateUp(); return true; }
+  if (!atHome()) { goHome(); return true; }
   return false;
 }
 $("upBtn").onclick = e => { e.stopPropagation(); goUp(); };
@@ -982,10 +1099,10 @@ window.addEventListener("mousedown", e => { if (!$("radial").contains(e.target))
 // Esc closes whatever is open first (menu, legend, layers, tutorial, search text); with nothing open it goes up one level.
 window.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
-  const open = !$("radial").classList.contains("hidden") || !$("legendPop").classList.contains("hidden") || !$("layerPop").classList.contains("hidden")
+  const open = !$("radial").classList.contains("hidden") || !$("relPop").classList.contains("hidden") || !$("legendPop").classList.contains("hidden") || !$("layerPop").classList.contains("hidden")
     || (typeof tour !== "undefined" && tour.active) || document.activeElement === $("q") || $("picker").style.display === "block";
   closeRadial();
-  if (!open) { if (!goUp()) { clearFocus(); clearEntry(); } }
+  if (!open) goUp();
 }, true);
 window.addEventListener("blur", closeRadial);
 
@@ -1005,7 +1122,7 @@ const LAYER_INFO = [
 ];
 function buildLayerRows() {
   const box = $("layerRows"); box.replaceChildren();
-  const gr = el("label", undefined, "layer"), gcb = el("input"); gcb.type = "checkbox"; gcb.checked = view.groups; gcb.onchange = () => { view.groups = gcb.checked; draw(); };
+  const gr = el("label", undefined, "layer"), gcb = el("input"); gcb.type = "checkbox"; gcb.checked = view.groups; gcb.onchange = () => { view.groups = gcb.checked; paint(); draw(); }; gr.dataset.tip = "Group areas: a soft coloured background behind items that belong together (same folder area). Each group has its own colour.";
   const gsw = el("span", undefined, "sw"); gsw.style.background = "linear-gradient(135deg,#7a4dff,#ff6a8b)"; const gt = el("div"); gt.append(el("b", "Group areas"), el("small", "Soft coloured backgrounds behind items from the same top-level folder."));
   gr.append(gcb, gsw, gt);
   for (const L of LAYER_INFO) {
@@ -1013,7 +1130,7 @@ function buildLayerRows() {
     cb.onchange = () => setLayer(L.id, cb.checked);
     const sw = el("span", undefined, "sw" + (L.dashed ? " dot" : "")); if (L.dashed) sw.style.color = L.color; else sw.style.background = L.color;
     const t = el("div"); t.append(el("b", L.name), el("small", L.text)); const cnt = el("small", "", "count"); cnt.dataset.count = L.id; t.append(cnt);
-    row.append(cb, sw, t); box.append(row);
+    row.dataset.tip = L.text; row.append(cb, sw, t); box.append(row);
   }
   box.append(gr);
 }
@@ -1040,4 +1157,65 @@ buildLayerRows();
 
 $("focusChip").onclick = clearFocus;
 
-$("entryChip").onclick = clearEntry;
+$("homeBtn").onclick = e => { e.stopPropagation(); goHome(); };
+
+// ---- relationships pop-out (bottom-left, above the layers button) ----
+function setRelPop(open) {
+  $("relPop").classList.toggle("hidden", !open); $("relBtn").setAttribute("aria-expanded", String(open));
+  if (open) { setLayerPop(false); setLegend(false); }
+}
+$("relBtn").onclick = e => { e.stopPropagation(); setRelPop($("relPop").classList.contains("hidden")); };
+$("relAll").onclick = () => setAllKinds(true); $("relNone").onclick = () => setAllKinds(false); $("relDefault").onclick = setDefaultKinds;
+window.addEventListener("mousedown", e => { if (!$("relPop").classList.contains("hidden") && !$("relPop").contains(e.target) && !$("relBtn").contains(e.target)) setRelPop(false); }, true);
+window.addEventListener("keydown", e => { if (e.key === "Escape") setRelPop(false); });
+window.addEventListener("blur", () => setRelPop(false));
+// opening another pop-out closes this one
+{ const l = setLayerPop, g = setLegend; setLayerPop = open => { if (open) setRelPop(false); return l(open); }; setLegend = open => { if (open) setRelPop(false); return g(open); }; }
+
+// ---- screenshot of the graph as drawn right now ----
+const shotName = () => {
+  const p = new Date(), z = n => String(n).padStart(2, "0");
+  const project = String((META && META.name) || projectTitle || "project").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "project";
+  return "kortex-" + project + "-" + z(p.getFullYear() % 100) + z(p.getMonth() + 1) + z(p.getDate()) + "-" + z(p.getHours()) + z(p.getMinutes()) + ".png";
+};
+async function takeScreenshot() {
+  paint(); // draw the current state synchronously, then copy exactly what is on the canvas
+  const out = document.createElement("canvas"); out.width = cv.width; out.height = cv.height;
+  const g = out.getContext("2d"); g.fillStyle = getComputedStyle($("stage")).backgroundColor && getComputedStyle($("stage")).backgroundColor !== "rgba(0, 0, 0, 0)" ? getComputedStyle($("stage")).backgroundColor : "#0f1218";
+  g.fillRect(0, 0, out.width, out.height); g.drawImage(cv, 0, 0);
+  const blob = await new Promise(res => out.toBlob(res, "image/png")); if (!blob) { flash("Could not create the screenshot"); return; }
+  const name = shotName();
+  if (TAURI) {
+    const bytes = new Uint8Array(await blob.arrayBuffer()); let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    try { const path = await TAURI("save_png", {name, data: btoa(bin)}); flash("Screenshot saved: " + path); } catch (e) { flash("Could not save the screenshot: " + (e.message || e)); }
+  } else {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); flash("Screenshot: " + name);
+  }
+}
+$("shotBtn").onclick = takeScreenshot;
+
+// ---- tooltips: any element with data-tip explains itself on hover ----
+(() => {
+  const tip = $("uiTip"); let timer = 0, current = null;
+  const hide = () => { clearTimeout(timer); current = null; tip.classList.remove("show"); };
+  const show = el => {
+    tip.textContent = el.dataset.tip; tip.classList.add("show");
+    const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight, m = 8;
+    let x = r.left + r.width / 2 - w / 2, y = r.bottom + 8;
+    if (r.left < 120 && r.top > innerHeight * 0.4) { x = r.right + 10; y = r.top + r.height / 2 - h / 2; } // bottom-left controls: to the right
+    else if (y + h > innerHeight - m) y = r.top - h - 8;
+    tip.style.left = Math.max(m, Math.min(innerWidth - w - m, x)) + "px"; tip.style.top = Math.max(m, Math.min(innerHeight - h - m, y)) + "px";
+  };
+  document.addEventListener("mouseover", e => {
+    const t = e.target.closest && e.target.closest("[data-tip]"); if (t === current) return; hide();
+    if (t) { current = t; timer = setTimeout(() => show(t), 350); }
+  });
+  document.addEventListener("mousedown", hide, true); document.addEventListener("scroll", hide, true); window.addEventListener("blur", hide);
+})();
+// Turn title attributes into the styled tooltips (keeping an accessible name).
+function tipify(root) {
+  for (const t of (root || document).querySelectorAll("#app [title], #app [data-tip]")) {
+    if (t.title) { if (!t.dataset.tip) t.dataset.tip = t.title; if (!t.getAttribute("aria-label") && !t.textContent.trim()) t.setAttribute("aria-label", t.title); t.removeAttribute("title"); }
+  }
+}
+tipify();

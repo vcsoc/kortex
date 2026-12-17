@@ -29,6 +29,13 @@ The window title bar shows the project (`Kortex / Graph explorer · athena`). Th
 - Items from the same top-level folder share a soft coloured background, and the layout keeps them together and spaced apart. Switch it off with *Group areas* in the layer picker.
 - Double-clicking an item opens it and centres it (or its contents) in the view with its nearest connected items around it.
 
+## Relationships, screenshots, home
+
+- The **relationships button** (bottom-left, above the layers button) opens the list of every kind of line (calls, imports, reads, writes, documents...). Each row explains itself (also as a tooltip); click a row to show or hide that kind; *All*, *None* and *Default* are shortcuts.
+- The **camera button** in the toolbar saves a PNG of the graph exactly as drawn (`kortex-<project>-YYMMDD-HHmm.png`, spaces and symbols in the project name become `_`). The desktop app saves into your Downloads folder and never overwrites; the browser version downloads it.
+- The **home button** (top-left of the graph) is lit while the main entry points are emphasised and dims as soon as you select something. Click it to return to the top level, framed, with the entry points highlighted. Pressing **Esc** repeatedly (or the Up button) always ends there.
+- Every toolbar and pop-out control has a tooltip. Groups are detected from how items link to each other (folder paths when there are few links), each with its own soft colour from a calm green and purple palette; the legend lists every supported language and dims the ones not present.
+
 ## Going back up
 
 **Esc**, the **Up one level** button (top-right of the graph, shown once something is open) and the **Up one level** item of the right-click menu each collapse the most recently opened folder or file back into its icon; if it sat inside another opened one you return to that level's focus. Esc first closes anything open (radial menu, legend, layers, tutorial, search text). With nothing left to close it clears a selection.

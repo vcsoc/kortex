@@ -33,6 +33,80 @@ fn set_zoom(window: tauri::WebviewWindow, factor: f64) {
     let _ = window.set_zoom(factor.clamp(0.5, 3.0));
 }
 
+/// Decode standard base64 (no external crate needed for one screenshot).
+fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in text.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\n' | b'\r' => continue,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// Save a PNG screenshot of the graph into the user's Downloads folder and return the path. The
+/// name must be a plain `kortex-....png` file name; an existing file is never overwritten.
+#[tauri::command]
+fn save_png(name: String, data: String) -> std::result::Result<String, String> {
+    let valid = name.len() <= 200
+        && name.ends_with(".png")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        && !name.starts_with('.')
+        && !name.contains("..");
+    if !valid {
+        return Err("invalid screenshot file name".into());
+    }
+    let bytes = decode_base64(&data).ok_or_else(|| String::from("invalid image data"))?;
+    if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || bytes.len() > 64 * 1024 * 1024 {
+        return Err("not a PNG image".into());
+    }
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| String::from("cannot find the home folder"))?;
+    let downloads = home.join("Downloads");
+    let dir = if downloads.is_dir() { downloads } else { home };
+    let stem = name.trim_end_matches(".png").to_owned();
+    for n in 0..1000 {
+        let file = if n == 0 {
+            format!("{stem}.png")
+        } else {
+            format!("{stem}-{n}.png")
+        };
+        let path = dir.join(&file);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                f.write_all(&bytes).map_err(|e| e.to_string())?;
+                return Ok(path.display().to_string());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("too many screenshots with this name".into())
+}
+
 /// The page owns the project name; it shows up in the native title bar.
 #[tauri::command]
 fn set_title(window: tauri::WebviewWindow, title: String) {
@@ -162,7 +236,31 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![projects, api, timing, show_window, set_title, set_zoom])
+        .invoke_handler(tauri::generate_handler![projects, api, timing, show_window, set_title, set_zoom, save_png])
         .run(tauri::generate_context!())
         .expect("Kortex desktop startup failed");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn base64_round_trips_and_rejects_garbage() {
+        assert_eq!(decode_base64("SGVsbG8=").unwrap(), b"Hello");
+        assert_eq!(decode_base64("iVBORw0KGgo=").unwrap(), b"\x89PNG\r\n\x1a\n");
+        assert!(decode_base64("a$b").is_none());
+    }
+    #[test]
+    fn screenshot_names_must_be_plain() {
+        for bad in ["../x.png", "a/b.png", ".hidden.png", "x.txt", "a b.png"] {
+            assert!(
+                save_png(bad.into(), "iVBORw0KGgo=".into()).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(
+            save_png("kortex-x.png".into(), "SGVsbG8=".into()).is_err(),
+            "not a PNG"
+        );
+    }
 }
