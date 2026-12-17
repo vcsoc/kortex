@@ -1,6 +1,12 @@
 //! Labeled real-grammar P1 fixtures. These never execute indexed sources.
 use kortex_core::{Edge, Snapshot};
 use kortex_parse::{LanguageProvider, Provider, parse};
+
+/// "Not resolved to a repository target" without guessing: undecidable, external or dynamic.
+fn undecided(resolution: &str) -> bool {
+    matches!(resolution, "unresolved" | "dynamic" | "external")
+}
+
 fn snapshot(files: &[(&str, &str, &str)]) -> Snapshot {
     Snapshot {
         repo_id: "fixture".into(),
@@ -59,7 +65,7 @@ fn verify(mut s: Snapshot, lang: &str) {
         .into_iter()
         .filter(|e| e.resolution != "exact")
     {
-        assert_eq!(e.resolution, "unresolved", "{lang}: {e:#?}");
+        assert!(undecided(&e.resolution), "{lang}: {e:#?}");
         assert!(e.target_id.is_none() && e.candidates.is_empty());
     }
     assert_eq!(
@@ -79,7 +85,7 @@ fn verify(mut s: Snapshot, lang: &str) {
     assert!(
         named(&s, "missing")
             .iter()
-            .all(|e| e.resolution == "unresolved")
+            .all(|e| undecided(&e.resolution))
     );
     assert_eq!(named(&s, "missing").len(), 1, "{lang}: {:#?}", s.files);
     for f in &s.files {

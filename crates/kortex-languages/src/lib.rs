@@ -9,6 +9,7 @@ mod bounds;
 mod context;
 pub use bounds::ResolutionLimits;
 mod extended;
+mod external;
 mod godot;
 mod links;
 mod lookup;
@@ -16,7 +17,10 @@ use lookup::Lookup;
 mod receivers;
 mod relationships;
 mod rust_modules;
-pub use context::{ResolutionContext, resolve_bounded_with_context, resolve_with_context};
+pub use context::{
+    ResolutionContext, TsScope, WorkspacePackage, resolve_bounded_with_context,
+    resolve_with_context,
+};
 fn split_type(name: &str) -> (Option<&str>, &str) {
     name.rsplit_once("::")
         .or_else(|| name.rsplit_once('.'))
@@ -112,7 +116,8 @@ fn resolve_impl(
                 .unwrap_or(&reference.name)
                 .split(['.', ':'])
                 .next()
-                .unwrap_or(&reference.name);
+                .unwrap_or(&reference.name)
+                .trim_end_matches('?');
             let generic_type = reference.kind == "USES_TYPE"
                 && reference.qualifier.is_none()
                 && scopes.iter().any(|scope| {
@@ -174,7 +179,10 @@ fn resolve_impl(
             let dynamic_dispatch = receiver_candidates
                 .as_ref()
                 .is_some_and(|(_, dynamic)| *dynamic);
-            if extended::supports(&file.language) {
+            let typed = receivers::typed_ts(snapshot, file, reference, go_module);
+            if let Some(receivers::Typed::Methods(methods)) = &typed {
+                candidates = methods.clone();
+            } else if extended::supports(&file.language) {
                 if !shadowed {
                     candidates = extended::candidates(snapshot, file, reference);
                 }
@@ -346,8 +354,66 @@ fn resolve_impl(
                 .diagnostics
                 .iter()
                 .any(|d| d.contains("syntax errors") || d.contains("limit"));
+            // Nothing in the repository matches: say whether the target is provably outside it.
+            let external_reason = if candidates.is_empty() && !dynamic_dispatch {
+                match &typed {
+                    Some(receivers::Typed::External(why)) => Some(why.clone()),
+                    _ => external::reason(
+                        snapshot,
+                        file,
+                        reference,
+                        binding_name,
+                        shadowed,
+                        &visible_imports,
+                        go_module,
+                    ),
+                }
+            } else {
+                None
+            };
+            // Lookup found a local binding (or a runtime receiver) but its type is not declared:
+            // undecidable without type inference, which is different from "nothing found".
+            // A repository value (module-level const, store, client) used as a receiver, whose
+            // type is not declared, is the same situation as an untyped local.
+            let repo_value = candidates.is_empty()
+                && external_reason.is_none()
+                && reference.qualifier.is_some()
+                && (snapshot.local(file, binding_name).any(|s| {
+                    matches!(s.kind.as_str(), "variable" | "constant")
+                        && !s.qualified_name.contains("::")
+                }) || visible_imports
+                    .iter()
+                    .filter(|i| i.local == binding_name)
+                    .any(|i| {
+                        module_candidates(
+                            snapshot,
+                            file,
+                            i,
+                            if i.imported == "*" {
+                                "default"
+                            } else {
+                                &i.imported
+                            },
+                            go_module,
+                        )
+                        .iter()
+                        .any(|s| matches!(s.kind.as_str(), "variable" | "constant"))
+                    }));
+            let dynamic_reason = candidates.is_empty()
+                && external_reason.is_none()
+                && (shadowed
+                    || runtime_receiver
+                    || unsupported_binding
+                    || generic_type
+                    || repo_value);
             let resolution = if candidates.is_empty() {
-                "unresolved"
+                if external_reason.is_some() {
+                    "external"
+                } else if dynamic_reason {
+                    "dynamic"
+                } else {
+                    "unresolved"
+                }
             } else if candidates.len() > 1 || dynamic_dispatch {
                 "ambiguous"
             } else if uncertain {
@@ -383,18 +449,21 @@ fn resolve_impl(
                         ""
                     },
                     reference.name,
-                    if dynamic_dispatch {
+                    if let Some(why) = &external_reason {
+                        format!(" (external: {why})")
+                    } else if dynamic_dispatch {
                         " (interface/trait dispatch candidates; runtime implementation unknown)"
+                            .to_owned()
                     } else if runtime_receiver && candidates.is_empty() {
-                        " (runtime receiver type unknown)"
+                        " (runtime receiver type unknown)".to_owned()
                     } else if unsupported_binding {
-                        " (global/nonlocal binding unsupported)"
+                        " (global/nonlocal binding unsupported)".to_owned()
                     } else if generic_type {
-                        " (generic type parameter; concrete type unknown)"
+                        " (generic type parameter; concrete type unknown)".to_owned()
                     } else if shadowed {
-                        " (local binding or assignment; receiver/callable type unknown)"
+                        " (local binding or assignment; receiver/callable type unknown)".to_owned()
                     } else {
-                        ""
+                        "".to_owned()
                     }
                 ),
             )?);
@@ -507,10 +576,17 @@ fn file_symbol_of(f: &ParsedFile) -> Option<&Symbol> {
 }
 fn accepts(kind: &str, s: &Symbol) -> bool {
     match kind {
-        "CALLS" => matches!(
-            s.kind.as_str(),
-            "function" | "method" | "constructor" | "test" | "class"
-        ),
+        "CALLS" => {
+            matches!(
+                s.kind.as_str(),
+                "function" | "method" | "constructor" | "test" | "class"
+            ) ||
+            // A module-level value can be the callee (`export const make = factory(); make()`).
+            (matches!(s.language.as_str(), "typescript" | "javascript")
+                && matches!(s.kind.as_str(), "variable" | "constant")
+                && s.attributes["parameter"] != true
+                && !s.qualified_name.contains("::"))
+        }
         "USES_TYPE" | "INHERITS" | "IMPLEMENTS" => matches!(
             s.kind.as_str(),
             "class" | "struct" | "enum" | "trait" | "interface" | "type_alias"
@@ -608,6 +684,9 @@ fn module_candidates<'a>(
     };
     snapshot.candidates.borrow_mut().insert(key, found.clone());
     found
+}
+fn normalized_str(path: &Path) -> String {
+    normalized(path).unwrap_or_default()
 }
 fn normalized(path: &Path) -> Option<String> {
     let mut p = PathBuf::new();

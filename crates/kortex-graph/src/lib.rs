@@ -220,7 +220,8 @@ fn traverse_selected(
         {
             continue;
         }
-        if e.resolution == "unresolved" && seen.contains(&e.source_id) {
+        if matches!(e.resolution.as_str(), "unresolved" | "dynamic") && seen.contains(&e.source_id)
+        {
             unresolved += 1;
         }
         if e.resolution == "ambiguous"

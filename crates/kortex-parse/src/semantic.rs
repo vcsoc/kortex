@@ -457,6 +457,25 @@ pub(super) fn reference(n: Node<'_>, source: &str, file: &mut Sink, owner: &str)
         }
         child = p;
     }
+    // JSX intrinsic elements (`<div>`) and attribute names (`style=`, `onClick=`) name no declaration.
+    if matches!(file.language.as_str(), "typescript" | "javascript")
+        && let Some(p) = n.parent()
+    {
+        if p.kind() == "jsx_attribute" && p.named_child(0) == Some(n) {
+            return Ok(());
+        }
+        if matches!(
+            p.kind(),
+            "jsx_opening_element" | "jsx_closing_element" | "jsx_self_closing_element"
+        ) && p.child_by_field_name("name") == Some(n)
+            && text(n, source)
+                .chars()
+                .next()
+                .is_some_and(char::is_lowercase)
+        {
+            return Ok(());
+        }
+    }
     let full = text(n, source);
     if full.contains(['(', ')', '[', ']', ' ', '\n', '?']) {
         return Ok(());

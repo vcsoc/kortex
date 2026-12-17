@@ -3,6 +3,12 @@ use kortex_config::Config;
 use kortex_core::{Edge, Snapshot};
 use kortex_indexer::{Options, index};
 use std::fs;
+
+/// "Not resolved to a repository target" without guessing: undecidable, external or dynamic.
+fn undecided(resolution: &str) -> bool {
+    matches!(resolution, "unresolved" | "dynamic" | "external")
+}
+
 fn setup(files: &[(&str, &str)]) -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
     for (path, source) in files {
@@ -52,13 +58,10 @@ fn commonjs_exports_aliases_namespaces_and_shadowed_loader() {
         "{verify:#?}"
     );
     assert_eq!(
-        verify
-            .iter()
-            .filter(|e| e.resolution == "unresolved")
-            .count(),
+        verify.iter().filter(|e| undecided(&e.resolution)).count(),
         1
     );
-    assert_eq!(calls(&s, "hidden")[0].resolution, "unresolved");
+    assert!(undecided(&calls(&s, "hidden")[0].resolution));
     assert!(s.edges.iter().any(|e| e.kind == "EXPORTS"));
 }
 #[test]
@@ -135,10 +138,7 @@ fn explicit_rust_go_receivers_are_not_same_name_guesses() {
             s.files
         );
         assert_eq!(
-            edges
-                .iter()
-                .filter(|e| e.resolution == "unresolved")
-                .count(),
+            edges.iter().filter(|e| undecided(&e.resolution)).count(),
             1,
             "{path}: {edges:#?}"
         );

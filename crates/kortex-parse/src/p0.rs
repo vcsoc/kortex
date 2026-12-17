@@ -249,6 +249,57 @@ pub(super) fn finish(root: Node<'_>, source: &str, file: &mut Sink) -> Result<()
                 }
             }
         }
+        // `const x = new Foo()` states its type exactly (no annotation needed); an explicit
+        // annotation wins and is recorded as `declared_type` above, so this is a separate, weaker fact.
+        // Class fields initialised with `new Foo()` (`private readonly log = new Logger()`).
+        if matches!(n.kind(), "public_field_definition" | "field_definition")
+            && n.child_by_field_name("type").is_none()
+            && let (Some(value), Some(name)) = (
+                n.child_by_field_name("value"),
+                n.child_by_field_name("name"),
+            )
+            && value.kind() == "new_expression"
+            && let Some(ctor) = value.child_by_field_name("constructor")
+            && matches!(
+                ctor.kind(),
+                "identifier" | "member_expression" | "nested_identifier"
+            )
+        {
+            let ty = text(ctor, source).trim().to_owned();
+            for i in 0..file.symbols.len() {
+                let s = &file.symbols[i];
+                if name.start_byte() <= s.span.start_byte
+                    && s.span.end_byte <= name.end_byte()
+                    && matches!(s.kind.as_str(), "field" | "property" | "variable")
+                {
+                    file.attribute(i, "initializer_type", json!(ty))?;
+                }
+            }
+        }
+        if n.kind() == "variable_declarator"
+            && n.child_by_field_name("type").is_none()
+            && let (Some(value), Some(name)) = (
+                n.child_by_field_name("value"),
+                n.child_by_field_name("name"),
+            )
+            && value.kind() == "new_expression"
+            && let Some(ctor) = value.child_by_field_name("constructor")
+            && matches!(
+                ctor.kind(),
+                "identifier" | "member_expression" | "nested_identifier"
+            )
+        {
+            let ty = text(ctor, source).trim().to_owned();
+            for i in 0..file.symbols.len() {
+                let s = &file.symbols[i];
+                if name.start_byte() <= s.span.start_byte
+                    && s.span.end_byte <= name.end_byte()
+                    && s.attributes["binding"] == true
+                {
+                    file.attribute(i, "initializer_type", json!(ty))?;
+                }
+            }
+        }
         let mut c = n.walk();
         for child in n.named_children(&mut c) {
             stack.push((child, depth + 1));

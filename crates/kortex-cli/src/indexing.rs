@@ -103,6 +103,16 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
             s.symbols().count(),
             s.edges.len()
         );
+        let calls = call_resolution(s);
+        println!(
+            "Calls         {} total: {} resolved, {} ambiguous, {} external, {} dynamic, {} unresolved",
+            calls["total"],
+            calls["exact"].as_u64().unwrap_or(0) + calls["inferred"].as_u64().unwrap_or(0),
+            calls["ambiguous"],
+            calls["external"],
+            calls["dynamic"],
+            calls["unresolved"]
+        );
         if args.verify {
             println!("Verified      file inventory and source hashes");
         }
@@ -129,7 +139,7 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
         );
     }
     Ok(
-        json!({"schema_version":"1.0","repo_id":r.snapshot.repo_id,"generation_id":r.snapshot.generation_id,"committed":r.committed,"files":r.snapshot.files.len(),"symbols":r.snapshot.symbols().count(),"edges":r.snapshot.edges.len(),"parsed":r.parsed,"reused":r.reused,"skipped_files":r.skipped,"partial":r.skipped > 0,"diagnostic_count":diagnostics,"diagnostics":r.snapshot.diagnostics}),
+        json!({"schema_version":"1.0","repo_id":r.snapshot.repo_id,"generation_id":r.snapshot.generation_id,"committed":r.committed,"files":r.snapshot.files.len(),"symbols":r.snapshot.symbols().count(),"edges":r.snapshot.edges.len(),"call_resolution":call_resolution(&r.snapshot),"parsed":r.parsed,"reused":r.reused,"skipped_files":r.skipped,"partial":r.skipped > 0,"diagnostic_count":diagnostics,"diagnostics":r.snapshot.diagnostics}),
     )
 }
 pub(crate) fn run(
@@ -163,4 +173,27 @@ pub(crate) fn run(
         json!({"schema_version":"1.0","workspace":manifest,"partial":partial,"items":items}),
         if partial { 7 } else { 0 },
     ))
+}
+
+/// How every CALLS edge ended: resolved to repository code (`exact`/`inferred`), several
+/// candidates (`ambiguous`), provably outside the repository (`external`), a local value whose
+/// type is not declared (`dynamic`: needs type inference) or no match at all (`unresolved`).
+pub(crate) fn call_resolution(snapshot: &kortex_core::Snapshot) -> serde_json::Value {
+    let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+    for e in snapshot.edges.iter().filter(|e| e.kind == "CALLS") {
+        *counts.entry(e.resolution.as_str()).or_default() += 1;
+    }
+    let total: usize = counts.values().sum();
+    let mut out = serde_json::json!({"total": total});
+    for k in [
+        "exact",
+        "inferred",
+        "ambiguous",
+        "external",
+        "dynamic",
+        "unresolved",
+    ] {
+        out[k] = serde_json::json!(counts.get(k).copied().unwrap_or(0));
+    }
+    out
 }

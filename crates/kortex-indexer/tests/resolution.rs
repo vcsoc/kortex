@@ -2,6 +2,12 @@
 use kortex_config::Config;
 use kortex_indexer::{Options, index};
 use std::fs;
+
+/// "Not resolved to a repository target" without guessing: undecidable, external or dynamic.
+fn undecided(resolution: &str) -> bool {
+    matches!(resolution, "unresolved" | "dynamic" | "external")
+}
+
 #[test]
 fn unrelated_names_local_imports_shadowing_and_exports() {
     for (main, source, other, dependency, exact, unresolved) in [
@@ -126,10 +132,7 @@ fn unrelated_names_local_imports_shadowing_and_exports() {
             "{main}: {source}: {calls:?}"
         );
         assert_eq!(
-            calls
-                .iter()
-                .filter(|e| e.resolution == "unresolved")
-                .count(),
+            calls.iter().filter(|e| undecided(&e.resolution)).count(),
             unresolved,
             "{main}: {source}: {calls:?}"
         );

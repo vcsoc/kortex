@@ -47,6 +47,10 @@ Resolution only uses indexed files and symbols (see [GRAPH_SCHEMA.md](GRAPH_SCHE
 
 Binary documents are converted to text during discovery with fixed limits (32 MiB input, 64 MiB uncompressed archive data, 2,000 archive entries, 2,000 PDF pages, 4 MiB text). Encrypted PDFs are refused and corrupt documents become per-file diagnostics. The content hash is of the extracted text. Known limits: DOCX headers/footers/footnotes and PPTX hyperlinks are not extracted; XLSX is capped at 10,000 rows by 256 columns per sheet; RTF assumes cp1252; scanned (image-only) PDFs contain no text.
 
+## Call resolution and what stays undecided
+
+See [GRAPH_SCHEMA.md](GRAPH_SCHEMA.md) for the outcomes. What Kortex still cannot decide without a type checker is reported as `dynamic`, not guessed: values whose type comes from inference (callback parameters like `route => route.fulfill()`, hook results such as `const qc = useQueryClient()`, destructured test fixtures, generic call results such as `module.get<Svc>(Svc)`), and calls through interfaces whose implementation is chosen at runtime. These need real type inference (an optional future TypeScript language-service pass would be the way to close them).
+
 ## Known grammar limits
 
 Kotlin: the grammar mis-parses a one-line class body that follows a primary constructor (`class C(val x: Int) { fun f() {} }`); multi-line bodies parse correctly. Facts from the affected declaration are partial and flagged with a syntax diagnostic. SQL dialect-specific syntax, dynamic SQL, shell expansion and `PATH` lookup, Lua `require` results bound to local variables, Swift/Dart/Scala type inference and receiver typing are not evaluated; calls through such receivers remain unresolved rather than guessed. Only the new languages' declarations, imports, direct calls, inheritance and named type uses are modelled; value references and test discovery are not.

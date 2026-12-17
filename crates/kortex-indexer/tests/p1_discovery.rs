@@ -6,6 +6,11 @@ use kortex_indexer::{Options, index_at_root};
 use kortex_storage::Store;
 use std::{collections::BTreeMap, fs, path::Path};
 
+/// "Not resolved to a repository target" without guessing: undecidable, external or dynamic.
+fn undecided(resolution: &str) -> bool {
+    matches!(resolution, "unresolved" | "dynamic" | "external")
+}
+
 struct Fixture {
     language: &'static str,
     library: &'static str,
@@ -137,7 +142,7 @@ fn assert_targets(s: &Snapshot, f: &Fixture, library: Option<&str>) {
         assert_eq!(calls.len(), 1, "{}/{name}", f.language);
         let e = calls[0];
         if library.is_none() || name == "missing" {
-            assert_eq!(e.resolution, "unresolved", "{}/{name}: {e:#?}", f.language);
+            assert!(undecided(&e.resolution), "{}/{name}: {e:#?}", f.language);
             assert!(e.target_id.is_none() && e.candidates.is_empty());
         } else {
             assert_eq!(e.resolution, expected, "{}/{name}: {e:#?}", f.language);

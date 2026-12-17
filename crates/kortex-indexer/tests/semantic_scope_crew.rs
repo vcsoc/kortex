@@ -3,6 +3,12 @@ use kortex_config::Config;
 use kortex_core::{Edge, Snapshot};
 use kortex_indexer::{Options, index};
 use std::fs;
+
+/// "Not resolved to a repository target" without guessing: undecidable, external or dynamic.
+fn undecided(resolution: &str) -> bool {
+    matches!(resolution, "unresolved" | "dynamic" | "external")
+}
+
 fn graph(path: &str, source: &str) -> Snapshot {
     let d = tempfile::tempdir().unwrap();
     fs::write(d.path().join(path), source).unwrap();
@@ -42,7 +48,7 @@ fn generic_parameters_do_not_resolve_to_unrelated_concrete_types() {
         let s = graph(path, source);
         let refs = named(&s, "USES_TYPE", "T");
         assert_eq!(refs.len(), 1, "{path}: {:#?}", s.files);
-        assert_eq!(refs[0].resolution, "unresolved", "{path}: {:#?}", refs[0]);
+        assert!(undecided(&refs[0].resolution), "{path}: {:#?}", refs[0]);
         if !path.ends_with("go") {
             let bounds = named(&s, "USES_TYPE", "Bound");
             assert_eq!(bounds.len(), 1, "{path}: {:#?}", s.files);
@@ -75,7 +81,7 @@ fn block_declarations_and_future_python_bindings_do_not_leak() {
         let s = graph(path, source);
         let refs = named(&s, kind, name);
         assert_eq!(refs.len(), 1);
-        assert_eq!(refs[0].resolution, "unresolved", "{path}: {:#?}", refs[0]);
+        assert!(undecided(&refs[0].resolution), "{path}: {:#?}", refs[0]);
     }
     let d = tempfile::tempdir().unwrap();
     fs::write(
@@ -175,7 +181,7 @@ fn type_alias_value_namespace_visibility_and_explicit_uncertainty() {
     );
     let refs = named(&s, "REFERENCES", "value");
     assert_eq!(refs.len(), 1);
-    assert_eq!(refs[0].resolution, "unresolved");
+    assert!(undecided(&refs[0].resolution));
     assert!(refs[0].evidence.contains("global/nonlocal"));
 }
 #[test]
@@ -198,7 +204,7 @@ fn reassignments_are_not_declarations_or_known_callable_types() {
         "a.js",
         "function check() {} function entry() { check = other; check(); }",
     );
-    assert_eq!(named(&s, "CALLS", "check")[0].resolution, "unresolved");
+    assert!(undecided(&named(&s, "CALLS", "check")[0].resolution));
 }
 #[test]
 fn rust_runtime_receiver_syntax_is_not_confused_with_associated_paths() {
@@ -210,7 +216,7 @@ fn rust_runtime_receiver_syntax_is_not_confused_with_associated_paths() {
         let refs = named(&s, kind, name);
         assert_eq!(refs.len(), 2);
         assert_eq!(refs[0].resolution, "exact");
-        assert_eq!(refs[1].resolution, "unresolved");
+        assert!(undecided(&refs[1].resolution));
         assert!(refs[1].target_id.is_none());
         assert!(refs[1].evidence.contains("runtime receiver"));
     }

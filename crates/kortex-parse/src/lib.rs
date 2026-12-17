@@ -585,6 +585,15 @@ fn walk(
                 record_binding(name, source, file, &current)?;
             }
         }
+        // `x => ...` (no parentheses) declares its parameter directly on the arrow function.
+        "arrow_function" => {
+            if let Some(binding) = n
+                .child_by_field_name("parameter")
+                .filter(|b| b.kind() == "identifier")
+            {
+                record_binding(binding, source, file, &current)?;
+            }
+        }
         "catch_clause" => {
             if let Some(binding) = n.child_by_field_name("parameter") {
                 record_binding(binding, source, file, &current)?;

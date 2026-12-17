@@ -12,6 +12,22 @@ Runtime MCP tool input schemas are returned by tools/list and `kortex_mcp::schem
 
 Storage schema version 1 lives in kortex-storage and includes schema_migrations, repositories, generations, files, nodes, edges, aliases (reserved), index_state and generation-filtered FTS5. Newer schema versions are refused rather than overwritten. Existing v1 indexes are disposable and rebuildable; configuration is separate and must not be deleted for recovery.
 
+## Resolution outcomes (0.1.6)
+
+Every relationship ends in one named outcome, so "unresolved" never hides a known reason:
+
+| `resolution` | Meaning | Target |
+|---|---|---|
+| `exact` / `inferred` | Resolved to a repository symbol (`inferred` when the evidence is textual or the syntax is uncertain) | yes |
+| `ambiguous` | Several repository candidates; all listed, none guessed | no (candidates) |
+| `external` | Provably outside the repository; the evidence names the basis, e.g. `external: package react`, `runtime global JSON`, `test-framework global expect`, `builtin type Array`, `builtin literal receiver` | no |
+| `dynamic` | The callee or receiver is a local or repository *value* whose type is not declared (an untyped parameter, a hook result, an imported store), so only type inference could decide | no |
+| `unresolved` | A lookup found nothing: no declaration, import or known global matches | no |
+
+`index` prints the split for CALLS (`Calls  N total: … resolved, … external, … dynamic, … unresolved`) and `--json` carries `call_resolution`. External edges are not dependencies and never make results partial; `dynamic` and `unresolved` edges still mark traversals partial. On a 2,219-file TypeScript monorepo this moved 80,146 unresolved CALLS to 17,950 resolved, 49,829 external, 25,478 dynamic and 376 unresolved.
+
+TypeScript/JavaScript resolution uses: every indexed `tsconfig.json`/`jsconfig.json` (nearest wins, `extends` followed, `paths`/`baseUrl`), workspace `package.json` names (including `name/subpath`; build output such as `dist/` maps to `src/`), typed receivers (`this.service.method()` through constructor parameter properties, annotated fields/locals/parameters, `const x = new Foo()` and `field = new Foo()` initialisers, `this.method()`, `super.method()`, inherited methods), and calls to exported module-level callable values. JSX intrinsic tags and attribute names are not references.
+
 ## Documentation and configuration graph (0.1.6)
 
 Additional node kinds: `doc_section` (attributes `level`, `anchor`, `page`), `doc_requirement` (`requirement_id`, `normative` = `must`/`should`/`defined`, `text`), `config_key` (`value_kind` only; values are never stored), `table`, `view`, `column`, `index`. File nodes of documents carry `format`, `title` and `pages`.

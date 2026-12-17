@@ -146,3 +146,243 @@ pub(super) fn candidates<'a>(
     }
     Some((result, dynamic))
 }
+
+// ---- TypeScript / JavaScript typed receivers ---------------------------------------------------
+pub(super) enum Typed<'a> {
+    /// Methods of the receiver's declared class/interface (and bases).
+    Methods(Vec<&'a Symbol>),
+    /// The receiver's declared type lives outside the repository (package or language builtin).
+    External(String),
+}
+enum TypeBase {
+    Builtin(String),
+    Named(Option<String>, String),
+    Unknown,
+}
+/// Reduce a TypeScript type annotation to the one nominal type a method call can target.
+fn ts_base_type(annotation: &str) -> TypeBase {
+    let t = annotation.trim().trim_start_matches("readonly ").trim();
+    // Split a union/intersection at top level, ignoring null-ish members.
+    let (mut depth, mut start, mut parts) = (0i32, 0usize, vec![]);
+    for (i, c) in t.char_indices() {
+        match c {
+            '<' | '(' | '[' | '{' => depth += 1,
+            '>' | ')' | ']' | '}' => depth -= 1,
+            '|' | '&' if depth == 0 => {
+                parts.push(&t[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&t[start..]);
+    let parts: Vec<_> = parts
+        .into_iter()
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && !matches!(*p, "null" | "undefined" | "void"))
+        .collect();
+    if parts.len() != 1 {
+        return TypeBase::Unknown;
+    }
+    let t = parts[0];
+    if t.ends_with("[]") {
+        return TypeBase::Builtin("Array".into());
+    }
+    if t.starts_with(['{', '(', '\'', '"', '`'])
+        || t.chars().next().is_some_and(|c| c.is_ascii_digit())
+    {
+        return TypeBase::Unknown;
+    }
+    let head = t.split('<').next().unwrap_or(t).trim();
+    if super::external::is_ts_builtin_type(head) {
+        return TypeBase::Builtin(head.to_owned());
+    }
+    match head.rsplit_once('.') {
+        Some((q, n)) => TypeBase::Named(Some(q.to_owned()), n.to_owned()),
+        None => TypeBase::Named(None, head.to_owned()),
+    }
+}
+enum Found<'a> {
+    Types(Vec<&'a Symbol>),
+    External(String),
+    Nothing,
+}
+fn ts_type_targets<'a>(
+    snapshot: &Lookup<'a>,
+    file: &'a ParsedFile,
+    qualifier: Option<&str>,
+    name: &str,
+    go_module: Option<&str>,
+) -> Found<'a> {
+    let is_type = |s: &&Symbol| matches!(s.kind.as_str(), "class" | "interface");
+    let local: Vec<_> = if qualifier.is_none() {
+        snapshot.local(file, name).filter(is_type).collect()
+    } else {
+        vec![]
+    };
+    if !local.is_empty() {
+        return Found::Types(local);
+    }
+    for import in &file.imports {
+        if import.local != name && Some(import.local.as_str()) != qualifier {
+            continue;
+        }
+        let imported = if import.imported == "*" {
+            name
+        } else {
+            &import.imported
+        };
+        let found: Vec<_> = super::module_candidates(snapshot, file, import, imported, go_module)
+            .into_iter()
+            .filter(is_type)
+            .collect();
+        if !found.is_empty() {
+            return Found::Types(found);
+        }
+        let module = import.module.as_str();
+        if !module.starts_with('.')
+            && !module.starts_with('/')
+            && super::module_files(snapshot, file, module, go_module).is_empty()
+        {
+            return Found::External(format!("package {}", module.trim_start_matches("node:")));
+        }
+    }
+    Found::Nothing
+}
+/// Methods named `method` declared on `class` or inherited from its bases (bounded depth).
+fn ts_methods<'a>(
+    snapshot: &Lookup<'a>,
+    class: &'a Symbol,
+    method: &str,
+    go_module: Option<&str>,
+    depth: usize,
+    seen: &mut Vec<String>,
+    out: &mut Vec<&'a Symbol>,
+) {
+    if depth > 4 || seen.contains(&class.symbol_id) {
+        return;
+    }
+    seen.push(class.symbol_id.clone());
+    out.extend(
+        snapshot
+            .children(&class.symbol_id)
+            .filter(|s| matches!(s.kind.as_str(), "method" | "function") && s.name == method),
+    );
+    if !out.is_empty() {
+        return;
+    }
+    let Some(file) = snapshot.file(&class.file_path) else {
+        return;
+    };
+    for base in file.references.iter().filter(|r| {
+        matches!(r.kind.as_str(), "INHERITS" | "IMPLEMENTS") && r.source_id == class.symbol_id
+    }) {
+        let (q, n) = (base.qualifier.as_deref(), base.name.as_str());
+        if let Found::Types(types) = ts_type_targets(snapshot, file, q, n, go_module) {
+            for t in types {
+                ts_methods(snapshot, t, method, go_module, depth + 1, seen, out);
+            }
+        }
+    }
+}
+pub(super) fn typed_ts<'a>(
+    snapshot: &Lookup<'a>,
+    file: &'a ParsedFile,
+    r: &Reference,
+    go_module: Option<&str>,
+) -> Option<Typed<'a>> {
+    if !matches!(file.language.as_str(), "typescript" | "javascript") || r.kind != "CALLS" {
+        return None;
+    }
+    let q = r.qualifier.as_deref()?;
+    if !q
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '.'))
+    {
+        return None;
+    }
+    let scopes = owners(snapshot, snapshot.symbol(&r.source_id));
+    let declared: String = if let Some(field) = q.strip_prefix("this.") {
+        if field.contains('.') {
+            return None;
+        }
+        let class = scopes.iter().find(|s| s.kind == "class")?;
+        snapshot
+            .local(file, field)
+            .filter_map(|s| {
+                let ty = s.attributes["declared_type"]
+                    .as_str()
+                    .or_else(|| s.attributes["initializer_type"].as_str())?;
+                let owner = s.owner_id.as_deref()?;
+                let own_field =
+                    matches!(s.kind.as_str(), "field" | "property") && owner == class.symbol_id;
+                // `constructor(private readonly svc: Service)` declares a property and a parameter.
+                let param_property = s.kind == "variable"
+                    && s.attributes["parameter"] == true
+                    && snapshot.symbol(owner).is_some_and(|m| {
+                        m.name == "constructor" && m.owner_id.as_deref() == Some(&class.symbol_id)
+                    });
+                (own_field || param_property).then_some(ty.to_owned())
+            })
+            .next()?
+    } else if q == "super" {
+        let class = scopes.iter().find(|s| s.kind == "class")?;
+        let (mut out, mut seen) = (vec![], vec![class.symbol_id.clone()]);
+        for base in file.references.iter().filter(|b| {
+            matches!(b.kind.as_str(), "INHERITS" | "IMPLEMENTS") && b.source_id == class.symbol_id
+        }) {
+            if let Found::Types(types) = ts_type_targets(
+                snapshot,
+                file,
+                base.qualifier.as_deref(),
+                &base.name,
+                go_module,
+            ) {
+                for t in types {
+                    ts_methods(snapshot, t, &r.name, go_module, 0, &mut seen, &mut out);
+                }
+            }
+        }
+        return (!out.is_empty()).then_some(Typed::Methods(out));
+    } else if q == "this" {
+        // A method of the enclosing class (arrow functions keep the lexical `this`).
+        let class = scopes.iter().find(|s| s.kind == "class")?;
+        let (mut out, mut seen) = (vec![], vec![]);
+        ts_methods(snapshot, class, &r.name, go_module, 0, &mut seen, &mut out);
+        return (!out.is_empty()).then_some(Typed::Methods(out));
+    } else if !q.contains('.') {
+        let binding = snapshot
+            .local(file, q)
+            .filter(|s| {
+                s.attributes["binding"] == true
+                    && in_scope(s, r)
+                    && scopes
+                        .iter()
+                        .any(|o| s.owner_id.as_deref() == Some(&o.symbol_id))
+            })
+            .max_by_key(|s| s.attributes["scope_start"].as_u64().unwrap_or(0))?;
+        binding.attributes["declared_type"]
+            .as_str()
+            .or_else(|| binding.attributes["initializer_type"].as_str())?
+            .to_owned()
+    } else {
+        return None;
+    };
+    match ts_base_type(&declared) {
+        TypeBase::Unknown => None,
+        TypeBase::Builtin(name) => Some(Typed::External(format!("builtin type {name}"))),
+        TypeBase::Named(qualifier, name) => {
+            match ts_type_targets(snapshot, file, qualifier.as_deref(), &name, go_module) {
+                Found::External(why) => Some(Typed::External(why)),
+                Found::Nothing => None,
+                Found::Types(types) => {
+                    let (mut out, mut seen) = (vec![], vec![]);
+                    for t in types {
+                        ts_methods(snapshot, t, &r.name, go_module, 0, &mut seen, &mut out);
+                    }
+                    (!out.is_empty()).then_some(Typed::Methods(out))
+                }
+            }
+        }
+    }
+}

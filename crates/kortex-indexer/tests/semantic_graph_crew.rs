@@ -4,6 +4,11 @@ use kortex_core::{Edge, Snapshot};
 use kortex_indexer::{Options, index};
 use std::fs;
 
+/// "Not resolved to a repository target" without guessing: undecidable, external or dynamic.
+fn undecided(resolution: &str) -> bool {
+    matches!(resolution, "unresolved" | "dynamic" | "external")
+}
+
 fn fixture(files: &[(&str, &str)]) -> Snapshot {
     let root = tempfile::tempdir().unwrap();
     for (path, source) in files {
@@ -246,7 +251,7 @@ fn unsupported_receivers_missing_types_private_exports_and_wrong_kinds_stay_unre
         let s = fixture(&[(main, source), (dep, definition)]);
         let edges = sites(&s, kind, name);
         assert_eq!(edges.len(), 1, "{main}: {:#?}", s.files);
-        assert_eq!(edges[0].resolution, "unresolved", "{main}: {:#?}", edges[0]);
+        assert!(undecided(&edges[0].resolution), "{main}: {:#?}", edges[0]);
         assert!(edges[0].target_id.is_none() && edges[0].candidates.is_empty());
     }
 }

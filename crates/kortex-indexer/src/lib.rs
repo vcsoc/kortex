@@ -343,17 +343,43 @@ fn index_selected(
         go_module: go_module.map(str::to_owned),
         ..Default::default()
     };
-    for name in ["tsconfig.json", "jsconfig.json"] {
-        if let Ok(source) =
-            kortex_repo::read_confined(&root, name, config.repository.max_file_size_bytes)
-        {
-            match context.clone().with_tsconfig(&source) {
-                Ok(parsed) => context = parsed,
-                Err(error) => snapshot
+    // Module resolution inputs: every tsconfig/jsconfig (with `extends`) and workspace package
+    // manifest the index contains, so aliases and monorepo packages resolve to repository files.
+    {
+        let max = config.repository.max_file_size_bytes;
+        let read = |path: &str| kortex_repo::read_confined(&root, path, max).ok();
+        let mut configs = 0usize;
+        let manifests: Vec<(String, String)> = snapshot
+            .files
+            .iter()
+            .filter(|f| f.language == "json")
+            .filter_map(|f| {
+                let (dir, name) = f.path.rsplit_once('/').unwrap_or(("", &f.path));
+                matches!(name, "tsconfig.json" | "jsconfig.json" | "package.json")
+                    .then(|| (dir.to_owned(), name.to_owned()))
+            })
+            .collect();
+        for (dir, name) in manifests {
+            configs += 1;
+            if configs > 1000 {
+                snapshot
                     .diagnostics
-                    .push(format!("{name}: alias configuration ignored: {error}")),
+                    .push("module-resolution manifests beyond 1000 ignored".into());
+                break;
             }
-            break;
+            let path = if dir.is_empty() {
+                name.clone()
+            } else {
+                format!("{dir}/{name}")
+            };
+            let Some(source) = read(&path) else { continue };
+            if name == "package.json" {
+                context.add_package_json(&dir, &source);
+            } else if let Err(error) = context.add_tsconfig(&dir, &source, &read) {
+                snapshot
+                    .diagnostics
+                    .push(format!("{path}: alias configuration ignored: {error}"));
+            }
         }
     }
     // Safe fallback: cached immutable parse facts are reused, but ALL resolution is rebuilt.
@@ -490,7 +516,7 @@ mod tests {
         assert_eq!(
             calls
                 .iter()
-                .filter(|e| e.resolution == "unresolved")
+                .filter(|e| matches!(e.resolution.as_str(), "unresolved" | "dynamic" | "external"))
                 .count(),
             1
         );
@@ -554,7 +580,7 @@ mod tests {
             r.snapshot
                 .edges
                 .iter()
-                .filter(|e| e.resolution == "unresolved")
+                .filter(|e| matches!(e.resolution.as_str(), "unresolved" | "dynamic" | "external"))
                 .count(),
             2
         );

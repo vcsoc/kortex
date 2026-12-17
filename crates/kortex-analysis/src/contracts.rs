@@ -409,7 +409,7 @@ pub fn response_schema(operation: &str) -> Value {
         ],
     );
     let edge = object(
-        json!({"id":string(),"repo_id":string(),"source_id":string(),"target_id":nullable(string()),"kind":string(),"source_span":reference("span"),"resolution":{"enum":["exact","inferred","ambiguous","unresolved"]},"confidence":{"type":"number","minimum":0,"maximum":1},"resolver":string(),"evidence":{"type":"string"},"candidates":array(string())}),
+        json!({"id":string(),"repo_id":string(),"source_id":string(),"target_id":nullable(string()),"kind":string(),"source_span":reference("span"),"resolution":{"enum":["exact","inferred","ambiguous","unresolved","external","dynamic"]},"confidence":{"type":"number","minimum":0,"maximum":1},"resolver":string(),"evidence":{"type":"string"},"candidates":array(string())}),
         &[
             "id",
             "repo_id",

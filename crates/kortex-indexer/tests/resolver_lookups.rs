@@ -1,5 +1,11 @@
 //! Adversarial repeated-lookup cases: indexes may accelerate evidence, never broaden visibility.
 use kortex_core::{Edge, Snapshot};
+
+/// "Not resolved to a repository target" without guessing: undecidable, external or dynamic.
+fn undecided(resolution: &str) -> bool {
+    matches!(resolution, "unresolved" | "dynamic" | "external")
+}
+
 fn facts(files: &[(&str, &str, &str)]) -> Snapshot {
     Snapshot {
         repo_id: "lookup-fixture".into(),
@@ -43,13 +49,7 @@ fn repeated_import_candidates_never_bypass_lexical_scope_or_mutation() {
         check.iter().filter(|e| e.resolution == "exact").count(),
         256
     );
-    assert_eq!(
-        check
-            .iter()
-            .filter(|e| e.resolution == "unresolved")
-            .count(),
-        1
-    );
+    assert_eq!(check.iter().filter(|e| undecided(&e.resolution)).count(), 1);
     assert_eq!(calls(&s, "main.py", "missing")[0].resolution, "unresolved");
     // A new pass cannot reuse a now-missing provider or any candidates from the previous snapshot.
     s.files.retain(|f| f.path != "lib.py");
@@ -57,7 +57,7 @@ fn repeated_import_candidates_never_bypass_lexical_scope_or_mutation() {
     assert!(
         calls(&s, "main.py", "check")
             .iter()
-            .all(|e| e.resolution == "unresolved")
+            .all(|e| undecided(&e.resolution))
     );
 }
 #[test]
@@ -110,7 +110,7 @@ fn rust_reexport_cycles_keep_private_and_missing_paths_unresolved() {
     assert_eq!(calls(&s, "src/lib.rs", "check")[0].resolution, "exact");
     for name in ["hidden", "missing"] {
         let e = calls(&s, "src/lib.rs", name)[0];
-        assert_eq!(e.resolution, "unresolved", "{s:#?}");
+        assert!(undecided(&e.resolution), "{s:#?}");
         assert!(e.target_id.is_none() && e.candidates.is_empty());
     }
 }
