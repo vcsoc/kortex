@@ -278,6 +278,41 @@ impl Store {
     /// `quick_integrity` bounded by `budget`. Returns `None` when the budget elapsed first
     /// (the check is interrupted and nothing is concluded), never a guessed result.
     pub fn quick_integrity_within(&self, budget: std::time::Duration) -> Result<Option<String>> {
+        // A passing check stays valid while the index file is untouched (same size and
+        // modification time, nothing pending in the WAL), so repeat calls skip the full page scan.
+        let stamp = self.integrity_stamp();
+        if let Some(stamp) = &stamp
+            && std::fs::read_to_string(self.directory.join("integrity.ok"))
+                .is_ok_and(|saved| saved.trim() == stamp)
+        {
+            return Ok(Some("ok".into()));
+        }
+        let result = self.quick_integrity_within_uncached(budget);
+        if let (Ok(Some(verdict)), Some(stamp)) = (&result, &stamp)
+            && verdict == "ok"
+        {
+            let _ = write_private(&self.directory.join("integrity.ok"), stamp);
+        }
+        result
+    }
+    /// Size and modification time of the index file; `None` while a WAL has pending changes.
+    fn integrity_stamp(&self) -> Option<String> {
+        let db = std::fs::metadata(self.directory.join("index.db")).ok()?;
+        if std::fs::metadata(self.directory.join("index.db-wal")).is_ok_and(|w| w.len() > 0) {
+            return None;
+        }
+        let mtime = db
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        Some(format!("{}:{mtime}", db.len()))
+    }
+    fn quick_integrity_within_uncached(
+        &self,
+        budget: std::time::Duration,
+    ) -> Result<Option<String>> {
         let handle = self.conn.get_interrupt_handle();
         let (done, wait) = std::sync::mpsc::channel::<()>();
         let timer = std::thread::spawn(move || {
@@ -442,6 +477,18 @@ thread_local! {
     /// Test-only override so real commits exercise chunking without gigabyte fixtures.
     pub(crate) static TEST_SNAPSHOT_CHUNK_BYTES: std::cell::Cell<Option<usize>> =
         const { std::cell::Cell::new(None) };
+}
+/// Write a small file readable only by the owner.
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(text.as_bytes())
 }
 pub(crate) fn snapshot_chunk_bytes() -> usize {
     #[cfg(test)]

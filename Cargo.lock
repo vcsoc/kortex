@@ -2565,6 +2565,7 @@ dependencies = [
  "kortex-storage",
  "rmcp",
  "rusqlite",
+ "rustix",
  "serde_json",
  "tempfile",
  "tokio",

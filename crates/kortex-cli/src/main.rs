@@ -29,20 +29,28 @@ use std::{
     arg_required_else_help = true
 )]
 struct Cli {
+    /// Print the complete structured result as JSON (for scripts and tools) instead of tables.
     #[arg(long, global = true)]
     json: bool,
+    /// Project to use: its folder or a repository id (default: the current folder).
     #[arg(long, global = true)]
     repo: Option<String>,
+    /// Use this configuration file instead of the project's .kortex.toml.
     #[arg(long, global = true)]
     config: Option<PathBuf>,
+    /// Fail instead of answering from an index that is out of date.
     #[arg(long, global = true)]
     require_fresh: bool,
+    /// Ask about this exact index generation.
     #[arg(long, global = true)]
     generation_id: Option<String>,
+    /// Give up after this many milliseconds (default 30000, at most 600000).
     #[arg(long, global = true, value_parser = clap::value_parser!(u64).range(1..=600000))]
     timeout_ms: Option<u64>,
+    /// Most symbols a graph walk may visit (at most 10000).
     #[arg(long, global = true)]
     max_nodes: Option<usize>,
+    /// Largest answer to produce, in bytes (longer lists are shortened and flagged).
     #[arg(long, global = true)]
     max_response_bytes: Option<usize>,
     #[command(subcommand)]
@@ -90,23 +98,39 @@ struct IndexArgs {
     #[arg(long)]
     compact: bool,
 }
+const CHECK_EXAMPLE: &str = r#"Example (rules.json): forbid the ui folder from depending on db code
+  {"rules":[{"id":"ui-not-db","kind":"forbid_dependency",
+             "from":{"path":"ui/**"},"to":{"path":"db/**"},"edge_kinds":["CALLS","IMPORTS"]}]}
+  kortex check --rules-file rules.json
+Exit codes: 0 passed, 10 a violation was proven, 7 not proven (evidence incomplete)."#;
+const TRACE_EXAMPLE: &str = "Example: kortex trace --from login --to hash_password";
+const CONTEXT_EXAMPLE: &str =
+    "Example: kortex context require_auth   (or path:name such as src/auth.py:require_auth)";
 #[derive(Subcommand)]
 enum Command {
+    /// Set up a project: write .kortex.toml and agent instructions, then build the first index.
     Init {
+        /// Project folder.
         #[arg(default_value = ".")]
         path: PathBuf,
     },
+    /// Build or refresh the code graph (and the search-by-meaning index) for a project.
     #[command(alias = "analyze")]
     Index(IndexArgs),
     /// Connect local agent harnesses to Kortex (default: detect installed clients).
     Setup(setup::Options),
+    /// Keep the index up to date: re-index whenever files change.
     Watch {
+        /// Project folder.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// Wait this long after the last change before re-indexing (50 to 60000 ms).
         #[arg(long)]
         debounce_ms: Option<u64>,
     },
+    /// Show what is indexed (files, symbols, relationships) and whether the index is current.
     Status {
+        /// Project folder (default: the current one).
         path: Option<PathBuf>,
     },
     /// Explore the indexed graph in the desktop app (browser explorer if the app is unavailable).
@@ -131,11 +155,14 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
+    /// List the projects Kortex knows about, or forget one.
     Repos {
         #[command(subcommand)]
         command: Repos,
     },
+    /// Find symbols by name, path, concept or meaning ("authentication" finds requireAuth).
     Query {
+        /// What to look for: a name, a path fragment or a description in plain words.
         text: String,
         #[arg(long, default_value_t = 20)]
         limit: usize,
@@ -151,25 +178,36 @@ enum Command {
         #[arg(long)]
         no_meaning: bool,
     },
+    /// Everything around one symbol: where it is defined, who calls it, what it calls and uses.
+    #[command(after_help = CONTEXT_EXAMPLE)]
     Context {
+        /// Symbol name, path:name, qualified name or id.
         symbol: String,
     },
+    /// What would be affected by changing a symbol (callers and their callers, tests, documents).
     Impact {
+        /// Symbol name, path:name, qualified name or id.
         symbol: String,
         #[arg(long,default_value="upstream",value_parser=["upstream","downstream","both"])]
         direction: String,
         #[arg(long, default_value_t = 3)]
         depth: usize,
     },
+    /// Find a proven chain of calls between two symbols.
+    #[command(after_help = TRACE_EXAMPLE)]
     Trace {
+        /// Where the chain starts.
         #[arg(long)]
         from: String,
+        /// Where it should end.
         #[arg(long)]
         to: String,
         #[arg(long, default_value_t = 10)]
         depth: usize,
     },
+    /// Map a git diff to the symbols it changes and what they affect (default: working tree changes).
     Changes {
+        /// Compare against this revision (for example HEAD~3).
         #[arg(long)]
         base: Option<String>,
         #[arg(long)]
@@ -179,11 +217,14 @@ enum Command {
         #[arg(long)]
         unstaged: bool,
     },
+    /// The neighbourhood of a symbol as a table, JSON, Graphviz dot or GraphML.
     Graph {
+        /// Symbol name, path:name, qualified name or id.
         symbol: String,
         #[arg(long, default_value_t = 2)]
         depth: usize,
-        #[arg(long,default_value="json",value_parser=["json","dot","graphml"])]
+        /// table (default for people), json, dot or graphml.
+        #[arg(long,default_value="table",value_parser=["table","json","dot","graphml"])]
         format: String,
     },
     /// Discover framework-evidenced routes and bounded process/test associations.
@@ -222,16 +263,22 @@ enum Command {
         #[arg(long = "kind")]
         kinds: Vec<String>,
     },
-    /// Evaluate inline validated architecture rules; proven violations exit 10.
+    /// Evaluate architecture rules (for example "ui must not call db"); proven violations exit 10.
+    #[command(after_help = CHECK_EXAMPLE)]
     Check {
-        /// A JSON object containing rules_version, rules and optional max_violations.
-        #[arg(long)]
-        rules_json: String,
+        /// Rules as a JSON object: {"rules":[...]} with optional "rules_version" and "max_violations".
+        #[arg(long, conflicts_with = "rules_file")]
+        rules_json: Option<String>,
+        /// Read the same JSON from a file (at most 64 KiB).
+        #[arg(long, value_name = "FILE")]
+        rules_file: Option<PathBuf>,
     },
+    /// Run the MCP server on standard input/output so AI tools can query the graph.
     Mcp {
         #[arg(long,default_value="stdio",value_parser=["stdio"])]
         transport: String,
     },
+    /// Run the local HTTP API (loopback only, bearer token), or the MCP server with --mcp.
     Serve {
         /// Alias for `mcp --transport stdio`; never starts an HTTP listener.
         #[arg(long, value_parser = ["stdio"], conflicts_with_all = ["host", "port", "auth_token_env", "allow_repo", "cors_origin", "web_assets"])]
@@ -254,28 +301,34 @@ enum Command {
         #[arg(long)]
         web_assets: Option<PathBuf>,
     },
+    /// Show or validate the effective configuration.
     Config {
         #[command(subcommand)]
         command: ConfigCommand,
     },
+    /// Health check of the index: integrity, freshness, size, coverage and search readiness.
     Doctor {
+        /// Rebuild the index from scratch, preserving the old one as a backup.
         #[arg(long)]
         repair: bool,
     },
-    Completion {
-        shell: clap_complete::Shell,
-    },
+    /// Print a shell completion script (bash, zsh, fish, powershell, elvish).
+    Completion { shell: clap_complete::Shell },
+    /// Show the version and what is built in.
     Version,
 }
 #[derive(Subcommand)]
 enum Repos {
+    /// List registered projects with their index state.
     List {
         #[arg(long, default_value_t = 20)]
         limit: usize,
         #[arg(long)]
         cursor: Option<String>,
     },
+    /// Forget a project (and optionally delete its index).
     Remove {
+        /// Repository id from `kortex repos list`.
         repo_id: String,
         #[arg(long)]
         delete_index: bool,
@@ -285,8 +338,11 @@ enum Repos {
 }
 #[derive(Subcommand)]
 enum ConfigCommand {
+    /// Print every effective setting.
     Show,
+    /// Check that the configuration is valid.
     Validate,
+    /// Show where the repository, user and registry configuration live.
     Path,
 }
 /// The desktop app: `KORTEX_VIEWER` (authoritative when set), else beside this executable, else `PATH`.
@@ -329,7 +385,7 @@ fn main() {
         if json && !protocol {
             println!("{}", error_json(&e));
         } else {
-            eprintln!("{e}");
+            eprintln!("{}", output::error_text(e.code, &e.message));
         }
         std::process::exit(e.exit);
     }
@@ -371,10 +427,40 @@ fn protocol_requested() -> bool {
     false
 }
 fn emit(value: Value, json_output: bool) {
+    emit_named(value, json_output, &output::Names::default());
+}
+/// Commands without an analysis envelope (version, config, repos remove...): a table or facts
+/// block for people, the value itself for `--json`.
+fn emit_view(kind: &str, value: Value, json_output: bool) {
     if json_output {
         println!("{value}");
-    } else if let Some(summary) = output::summary(&value) {
-        println!("{summary}");
+    } else if let Some(view) = output::render_view(kind, &value, &output::Theme::detect()) {
+        println!("{view}");
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&value).unwrap_or_default()
+        );
+    }
+}
+/// Look up the symbols an edge list refers to, so tables can show names instead of ids.
+fn resolve_names(service: &ReadService, control: &RequestControl, result: &Value) -> output::Names {
+    let mut names = output::Names::default();
+    for id in output::wanted_ids(result) {
+        if let Ok(Some(symbol)) = service.get_symbol(&id, control) {
+            names.0.insert(
+                id,
+                output::Brief::of(&serde_json::to_value(&symbol).unwrap_or_default()),
+            );
+        }
+    }
+    names
+}
+fn emit_named(value: Value, json_output: bool, names: &output::Names) {
+    if json_output {
+        println!("{value}");
+    } else if let Some(view) = output::render(&value, names, &output::Theme::detect()) {
+        println!("{view}");
     } else {
         println!(
             "{}",
@@ -385,8 +471,9 @@ fn emit(value: Value, json_output: bool) {
 fn run(cli: Cli) -> Result<()> {
     let output = cli.json;
     match cli.command {
-        Command::Version => emit(
-            json!({"schema_version":"1.0","version":env!("CARGO_PKG_VERSION"),"index_format_version":1,"release_status":"proprietary/private; no public use or distribution authorized"}),
+        Command::Version => emit_view(
+            "version",
+            json!({"schema_version":"1.0","version":env!("CARGO_PKG_VERSION"),"index_format_version":1,"release_status":"source-available; see LICENSE","embedded_model":"all-MiniLM-L6-v2 (Apache-2.0), used for search by meaning"}),
             output,
         ),
         Command::Completion { shell } => {
@@ -509,7 +596,8 @@ fn run(cli: Cli) -> Result<()> {
             let index = indexing::init_index(&root, cli.config.as_deref()).map_err(|error| {
                 Error::new(error.code, format!("Initialization wrote or preserved configuration and agent instructions, but indexing failed: {}. Retry init after resolving the error.", error.message), error.exit)
             })?;
-            emit(
+            emit_view(
+                "init",
                 json!({"config_path":config_path,"config_status":config_status,"agents_path":root.join("AGENTS.md"),"agents_status":agents_status,"index":index,"note":"Source ignore files were not modified. Keep index data private."}),
                 output,
             );
@@ -543,10 +631,18 @@ fn run(cli: Cli) -> Result<()> {
             let events = kortex_repo::watch::Events::new(&root)?;
             let first =
                 kortex_indexer::index_at_root(&root, &config, &kortex_indexer::Options::default())?;
-            emit(
-                json!({"watching":root,"generation_id":first.snapshot.generation_id,"strategy":"native events with reconciliation","interval_ms":debounce_ms}),
-                output,
-            );
+            if !output {
+                println!(
+                    "\n  Kortex  watching {}\n  Re-indexes when files change (waits {debounce_ms} ms after the last change). Press Ctrl+C to stop.\n  Index ready: generation {}.\n",
+                    root.display(),
+                    &first.snapshot.generation_id[..8.min(first.snapshot.generation_id.len())]
+                );
+            } else {
+                emit(
+                    json!({"watching":root,"generation_id":first.snapshot.generation_id,"strategy":"native events with reconciliation","interval_ms":debounce_ms}),
+                    output,
+                );
+            }
             while running.load(Ordering::SeqCst) {
                 events.wait(std::time::Duration::from_millis(debounce_ms))?;
                 if !running.load(Ordering::SeqCst) {
@@ -570,6 +666,15 @@ fn run(cli: Cli) -> Result<()> {
                             ..Default::default()
                         },
                     ) {
+                        Ok(r) if !output => {
+                            println!(
+                                "  re-indexed: {} parsed, {} reused, {} skipped (generation {})",
+                                r.parsed,
+                                r.reused,
+                                r.skipped,
+                                &r.snapshot.generation_id[..8.min(r.snapshot.generation_id.len())]
+                            );
+                        }
                         Ok(r) => {
                             emit(
                                 json!({"generation_id":r.snapshot.generation_id,"parsed":r.parsed,"reused":r.reused,"skipped_files":r.skipped,"partial":r.skipped > 0}),
@@ -638,7 +743,8 @@ fn run(cli: Cli) -> Result<()> {
                     }
                 }
                 registry.remove(&repo_id)?;
-                emit(
+                emit_view(
+                    "removed",
                     json!({"removed":repo_id,"index_deleted":delete_index}),
                     output,
                 );
@@ -648,9 +754,14 @@ fn run(cli: Cli) -> Result<()> {
             let selector = cli.repo.as_deref().unwrap_or(".");
             let (root, config) = resolve_selection(Some(selector), cli.config.as_deref())?;
             match command {
-                ConfigCommand::Show => emit(serde_json::to_value(config)?, output),
-                ConfigCommand::Validate => emit(json!({"valid":true}), output),
-                ConfigCommand::Path => emit(
+                ConfigCommand::Show => {
+                    emit_view("config_show", serde_json::to_value(config)?, output)
+                }
+                ConfigCommand::Validate => {
+                    emit_view("config_validate", json!({"valid":true}), output)
+                }
+                ConfigCommand::Path => emit_view(
+                    "config_path",
                     json!({"repository":config.origin.as_ref().map_or_else(|| root.join(".kortex.toml"), |origin| origin.explicit_config.clone().unwrap_or_else(|| origin.invocation_root.join(".kortex.toml"))),"user":kortex_config::user_config_path(),"registry":Registry::path()?}),
                     output,
                 ),
@@ -708,7 +819,21 @@ fn run(cli: Cli) -> Result<()> {
             if let Some(preservation) = preservation {
                 status["repair"] = preservation;
             }
-            emit(status, output);
+            // Facts about the index file itself, for the checks table.
+            let meaning = store
+                .meaning_status(kortex_analysis::meaning::MODEL_KEY)
+                .unwrap_or_default();
+            let index_file = store.directory.join("index.db");
+            status["doctor"] = json!({
+                "path": index_file,
+                "size_bytes": std::fs::metadata(&index_file).map(|m| m.len()).unwrap_or(0),
+                "reclaimable_bytes": store.reclaimable_bytes().unwrap_or(0),
+                "meaning_cards": meaning.cards,
+                "meaning_vectors": meaning.vectors,
+                "meaning_missing": meaning.missing_vectors,
+                "registry": Registry::path().ok(),
+            });
+            emit_view("doctor", status, output);
         }
         command => {
             let (op, mut args, format, path) = match command {
@@ -870,7 +995,31 @@ fn run(cli: Cli) -> Result<()> {
                     }
                     ("drift", args, None, None)
                 }
-                Command::Check { rules_json } => {
+                Command::Check {
+                    rules_json,
+                    rules_file,
+                } => {
+                    let rules_json = match (rules_json, rules_file) {
+                        (Some(json), _) => json,
+                        (None, Some(file)) => {
+                            let meta = std::fs::metadata(&file)?;
+                            if meta.len() > 65536 {
+                                return Err(Error::new(
+                                    "INVALID_INPUT",
+                                    "rules file exceeds 64 KiB",
+                                    2,
+                                ));
+                            }
+                            std::fs::read_to_string(&file)?
+                        }
+                        (None, None) => {
+                            return Err(Error::new(
+                                "INVALID_USAGE",
+                                "give --rules-json or --rules-file",
+                                2,
+                            ));
+                        }
+                    };
                     if rules_json.len() > 65536 {
                         return Err(Error::new("INVALID_INPUT", "rules JSON exceeds 64 KiB", 2));
                     }
@@ -919,7 +1068,15 @@ fn run(cli: Cli) -> Result<()> {
             match format.as_deref() {
                 Some("dot") => print!("{}", kortex_analysis::dot(&result["data"])),
                 Some("graphml") => print!("{}", graphml(&result["data"])),
-                _ => emit(result, output),
+                Some("json") => emit(result, true),
+                _ => {
+                    let names = if output {
+                        output::Names::default()
+                    } else {
+                        resolve_names(&service, &control, &result)
+                    };
+                    emit_named(result, output, &names)
+                }
             }
             if check_exit != 0 {
                 drop(service);

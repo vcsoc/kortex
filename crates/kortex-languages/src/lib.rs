@@ -768,9 +768,37 @@ fn module_files<'a>(
                 base.pop();
             }
             let module = module.trim_start_matches('.').replace('.', "/");
-            base.push(module);
+            let absolute = dots == 0;
+            base.push(&module);
             if let Some(p) = normalized(&base) {
                 paths.extend([format!("{p}.py"), format!("{p}/__init__.py")]);
+            }
+            // An absolute import that matches nothing from the repository root is how scripts and
+            // `src` layouts import their neighbours (the script's folder or a source root is on
+            // the path): try the importer's folder and its parents, nearest first, then `src/`.
+            if absolute && !module.is_empty() && !paths.iter().any(|p| snapshot.file(p).is_some()) {
+                let mut dir = parent.to_path_buf();
+                let mut roots: Vec<PathBuf> = vec![];
+                loop {
+                    roots.push(dir.clone());
+                    if !dir.pop() {
+                        break;
+                    }
+                }
+                roots.push(PathBuf::from("src"));
+                roots.push(PathBuf::from("lib"));
+                for root in roots {
+                    let hit: Vec<String> =
+                        [format!("{module}.py"), format!("{module}/__init__.py")]
+                            .iter()
+                            .filter_map(|tail| normalized(&root.join(tail)))
+                            .filter(|p| snapshot.file(p).is_some())
+                            .collect();
+                    if !hit.is_empty() {
+                        paths.extend(hit);
+                        break;
+                    }
+                }
             }
         }
         "typescript" | "javascript" => {

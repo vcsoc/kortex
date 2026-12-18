@@ -14,6 +14,8 @@ use std::{
     time::Instant,
 };
 
+pub use kortex_search::bundled::MODEL_KEY;
+
 /// The embedded model, loaded on first use and then kept (about 100 MB) for the process.
 pub struct SharedEmbedder {
     model: OnceLock<std::result::Result<NativeBert, String>>,

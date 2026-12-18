@@ -390,6 +390,7 @@ impl ReadService {
             config: &self.config,
         };
         let (started, control) = execution::prepare(&context, "status", args, control)?;
+        let phase = std::time::Instant::now();
         self.with_store(|store| {
             let session = store.read_session()?;
             if session.query_scope_source()? == MetadataSource::LegacySnapshot {
@@ -404,7 +405,10 @@ impl ReadService {
             }
             // Leave half of the remaining deadline for the rest of the response. On a cold
             // multi-gigabyte index the check is deferred to `doctor` instead of timing out.
+            kortex_core::trace("status: freshness", phase);
+            let quick = std::time::Instant::now();
             let integrity = store.quick_integrity_within(control.remaining() / 2)?;
+            kortex_core::trace("status: quick integrity", quick);
             control.check()?;
             let indexed_partial = self.metadata.parser_diagnostic_count.unwrap_or_default() > 0
                 || self

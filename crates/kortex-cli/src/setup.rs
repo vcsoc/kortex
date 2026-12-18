@@ -232,15 +232,45 @@ pub(crate) fn run(opts: Options, machine: bool) -> Result<()> {
             }
         };
         let name = client.to_possible_value().unwrap();
-        if !machine {
-            println!("{:<10} {:<14} {}", name.get_name(), status, path.display())
-        }
         rows.push(json!({"harness":name.get_name(),"path":path,"status":status}));
     }
     if machine {
         println!("{}", json!({"clients":rows,"partial":failed}))
     } else if rows.is_empty() {
-        println!("No clients detected. Choose --harness or --all.")
+        println!("\n  No AI clients detected. Choose one with --harness <name>, or use --all.\n");
+    } else {
+        let theme = crate::output::Theme::detect();
+        println!(
+            "\n  {}  {}",
+            theme.bold("Kortex"),
+            theme.cyan(if opts.dry_run {
+                "setup (dry run: nothing written)"
+            } else {
+                "setup"
+            })
+        );
+        println!();
+        let mut table =
+            crate::output::Table::new(&["CLIENT", "RESULT", "CONFIGURATION FILE"]).path(2);
+        for row in &rows {
+            let status = row["status"].as_str().unwrap_or("");
+            let shown = if theme.color {
+                match status {
+                    "installed" | "already installed" => theme.green(status),
+                    s if s.starts_with("refused") => theme.red(s),
+                    s => theme.yellow(s),
+                }
+            } else {
+                status.to_owned()
+            };
+            table.row([
+                row["harness"].as_str().unwrap_or("").to_owned(),
+                shown,
+                row["path"].as_str().unwrap_or("").to_owned(),
+            ]);
+        }
+        print!("{}", table.render(&theme, 2));
+        println!("\n  {}\n", theme.dim("Restart the client afterwards. Your existing settings are backed up as *.kortex-backup."));
     }
     if failed {
         std::process::exit(7)

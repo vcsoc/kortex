@@ -46,3 +46,16 @@ Exit codes: 0 success; 2 usage/config; 3 missing repo/index/symbol; 4 ambiguity;
 ## Progress while indexing
 
 `kortex index` shows what it is doing on stderr: a header with the version and project, then a progress bar with the current phase and counts (scanning files, parsing N files with the worker count, resolving calls/imports/references, checking nothing changed, saving symbols and relationships, building the word and concept index, embedding symbols with the bundled model). In a terminal the bar redraws on one line with a spinner and elapsed time; when stderr is piped or redirected it prints one plain line per phase (`[ 50%] Resolving ...`). The summary on stdout ends with `Repository indexed successfully (N s)`, the file, symbol, relationship and meaning-vector totals, and what changed since the previous index (`N changed, N added, N deleted; N unchanged files reused`). `--json` stays silent and unchanged apart from the `meaning` object. Library users get the same phases from `kortex_indexer::index_at_root_with_progress`.
+
+
+## Reading the output
+
+Every command prints for people by default and for programs with `--json`.
+
+- **Tables** have a header row and a rule under it, align numbers to the right, and shorten the widest cells (file paths keep their end, with `…` at the start) to fit your terminal. Set `COLUMNS` to force a width. Colour is used only on a terminal and never with `NO_COLOR` set.
+- **Names, not ids:** `context`, `impact`, `trace`, `changes`, `graph` and `check` look up the symbols behind each relationship, so callers, callees and violations show names and `file:line` locations.
+- **Footers** say when the answer is partial (some files skipped or parser warnings), when a list was truncated, and give the `--cursor` for the next page.
+- **Failures** print `error: CODE  message` followed by a `hint:` with the next thing to try (`kortex query ...`, `kortex index`, `--timeout-ms`...).
+- `kortex graph` prints a table by default; `--format json|dot|graphml` selects an export.
+- `kortex check` takes rules inline (`--rules-json`) or from a file (`--rules-file rules.json`); `kortex check --help` shows an example. It exits 0 when it passes, 10 when a violation is proven and 7 when the evidence is incomplete.
+- `kortex doctor` prints a checks table: integrity, freshness, index file size and free space, search-by-meaning readiness, coverage and registry. A passing quick integrity check is remembered while the index file is untouched, so `status` stays fast on very large indexes.
