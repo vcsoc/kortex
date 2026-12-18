@@ -1105,7 +1105,7 @@ pub(super) fn extract(source: &str, repo: &str, file: &mut Sink, file_id: &str) 
             .iter()
             .filter(|s| s.kind == "doc_section" && s.qualified_name == qualified)
             .count();
-        let symbol_id = id(&[
+        let symbol_id = kortex_core::short_id(&[
             repo,
             &lang,
             &file.path,
@@ -1216,7 +1216,7 @@ pub(super) fn extract(source: &str, repo: &str, file: &mut Sink, file_id: &str) 
                 .iter()
                 .filter(|s| s.kind == "doc_requirement" && s.qualified_name == qualified)
                 .count();
-            let symbol_id = id(&[
+            let symbol_id = kortex_core::short_id(&[
                 out.repo,
                 &file.language,
                 &file.path,

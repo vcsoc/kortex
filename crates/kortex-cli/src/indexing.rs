@@ -71,6 +71,7 @@ fn one(path: &Path, args: &IndexArgs, config_path: Option<&Path>, human: bool) -
             dry_run: args.dry_run,
             verify: args.verify,
             strict_limits: args.strict_limits,
+            keep_locals: false,
         },
         &|event| {
             if let Some(bar) = &bar {

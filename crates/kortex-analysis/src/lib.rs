@@ -1,8 +1,11 @@
 //! Shared application services used by CLI and MCP. No transport-specific semantics.
 mod changes;
+mod codegraph;
+mod communities;
 mod contracts;
 mod docs;
 mod execution;
+mod flows;
 mod intelligence;
 #[cfg(test)]
 mod intelligence_tests;
@@ -58,6 +61,44 @@ pub(crate) fn status_data(
 }
 fn discovery_diagnostic_is_partial(diagnostic: &str) -> bool {
     !diagnostic.ends_with(": unsupported language")
+}
+
+/// Symbols by hash of their name and qualified name, so that resolving a name is a lookup instead of a
+/// scan of every symbol (about a second on a 570,000-symbol graph, and done more than once per question).
+struct NameIndex {
+    entries: Vec<(u64, u32, u32)>,
+}
+impl NameIndex {
+    fn key(text: &str) -> u64 {
+        // FNV-1a: stable, no allocation. Collisions are harmless because every hit is compared again.
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for b in text.bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        h
+    }
+    fn build(snapshot: &Snapshot) -> Self {
+        let mut entries = Vec::new();
+        for (f, file) in snapshot.files.iter().enumerate() {
+            for (s, symbol) in file.symbols.iter().enumerate() {
+                entries.push((Self::key(&symbol.name), f as u32, s as u32));
+                if symbol.qualified_name != symbol.name {
+                    entries.push((Self::key(&symbol.qualified_name), f as u32, s as u32));
+                }
+            }
+        }
+        entries.sort_unstable();
+        Self { entries }
+    }
+    fn lookup(&self, text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let key = Self::key(text);
+        let start = self.entries.partition_point(|e| e.0 < key);
+        self.entries[start..]
+            .iter()
+            .take_while(move |e| e.0 == key)
+            .map(|e| (e.1 as usize, e.2 as usize))
+    }
 }
 
 pub struct Service {
@@ -322,7 +363,12 @@ impl Service {
     /// Use an already resolved root/config without reapplying relocation or Git expansion.
     pub fn open_at_root(root: &Path, config: Config) -> Result<Self> {
         let (root, store) = open_store_at_root(root, &config)?;
-        let snapshot = store.load()?;
+        execution::prefetch_freshness(
+            &root,
+            &config,
+            &RequestControl::new(std::time::Duration::from_secs(60))?,
+        );
+        let snapshot = store.load_graph()?;
         if snapshot.root != kortex_core::public_path(&root) {
             return Err(Error::new(
                 "INDEX_RELOCATED",
@@ -376,12 +422,41 @@ impl Service {
     /// Every symbol a selector names (id, qualified name, name, or `path:name` / `path:line`).
     fn find_matches(&self, selector: &str, control: &RequestControl) -> Result<Vec<&Symbol>> {
         let mut found = vec![];
-        for s in self.snapshot.symbols() {
-            control.check()?;
-            if s.symbol_id == selector || s.qualified_name == selector || s.name == selector {
-                found.push(s);
+        let index = self.snapshot.memo.try_cached::<NameIndex, Error>(
+            &format!(
+                "names:{}:{}",
+                self.snapshot.generation_id,
+                self.snapshot.files.len()
+            ),
+            || Ok(NameIndex::build(&self.snapshot)),
+        )?;
+        control.check()?;
+        for (f, s) in index.lookup(selector) {
+            if let Some(symbol) = self
+                .snapshot
+                .files
+                .get(f)
+                .and_then(|file| file.symbols.get(s))
+                && (symbol.symbol_id == selector
+                    || symbol.qualified_name == selector
+                    || symbol.name == selector)
+            {
+                found.push(symbol);
             }
         }
+        if let Some(symbol) = self.snapshot.symbol(selector)
+            && !found.iter().any(|s| s.symbol_id == symbol.symbol_id)
+        {
+            found.push(symbol);
+        }
+        // Same order as a scan of the snapshot: by file, then by position in the file.
+        found.sort_by_key(|s| {
+            self.snapshot
+                .files
+                .iter()
+                .position(|f| f.path == s.file_path)
+                .unwrap_or(usize::MAX)
+        });
         if found.is_empty()
             && let Some((path, name)) = selector.rsplit_once(':')
         {
@@ -421,7 +496,9 @@ impl Service {
         selector: &str,
         control: &RequestControl,
     ) -> Result<Vec<(&Symbol, usize)>> {
+        let step = std::time::Instant::now();
         let found = self.find_matches(selector, control)?;
+        kortex_core::trace("lookup: find matches", step);
         if found.is_empty() {
             return Err(Error::new("SYMBOL_NOT_FOUND", selector, 3));
         }
@@ -536,13 +613,20 @@ impl Service {
                 std::collections::HashMap::new();
             let mut by_target: std::collections::HashMap<String, Vec<u32>> =
                 std::collections::HashMap::new();
+            // Most edges share an end with an earlier one: look up first so that only the first
+            // edge of each symbol allocates a key (4.4 million edges, 570,000 distinct symbols).
+            fn push(map: &mut std::collections::HashMap<String, Vec<u32>>, key: &str, at: u32) {
+                match map.get_mut(key) {
+                    Some(list) => list.push(at),
+                    None => {
+                        map.insert(key.to_owned(), vec![at]);
+                    }
+                }
+            }
             for (i, e) in self.snapshot.edges.iter().enumerate() {
-                by_source
-                    .entry(e.source_id.clone())
-                    .or_default()
-                    .push(i as u32);
+                push(&mut by_source, &e.source_id, i as u32);
                 if let Some(t) = &e.target_id {
-                    by_target.entry(t.clone()).or_default().push(i as u32);
+                    push(&mut by_target, t, i as u32);
                 }
             }
             (by_source, by_target)
@@ -666,6 +750,7 @@ impl Service {
         }
         let mut truncated = false;
         let mut next_cursor = None;
+        let body_started = std::time::Instant::now();
         let mut data = match operation {
             "status" => status_data(
                 &kortex_storage::SnapshotMetadata::from_snapshot(&self.snapshot),
@@ -755,10 +840,17 @@ impl Service {
                 // Two layers beside the ranked list: "determined" (words, stems, concepts, linked
                 // documents, each with its reason) and "meaning" (the embedded model). Never fails the query.
                 if offset == 0 && args.get("meaning").and_then(Value::as_bool) != Some(false) {
-                    data["layers"] = match self.store.search_layers(
+                    let name_hits: Vec<String> = data["items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|h| h["symbol"]["symbol_id"].as_str().map(str::to_owned))
+                        .collect();
+                    data["layers"] = match self.store.search_layers_with(
                         string(args, "text")?,
                         limit.min(20),
                         Some(meaning::shared_embedder()),
+                        &name_hits,
                     ) {
                         Ok(layers) => layers,
                         Err(error) => {
@@ -813,10 +905,13 @@ impl Service {
                 json!({"symbol":symbol,"documentation":documentation,"owner":symbol.owner_id.as_deref().and_then(|id|self.snapshot.symbol(id)),"callers":callers.into_iter().take(500).collect::<Vec<_>>(),"callees":callees.into_iter().take(500).collect::<Vec<_>>(),"tests":tests,"references":references.into_iter().take(500).collect::<Vec<_>>(),"types":types.into_iter().take(500).collect::<Vec<_>>(),"test_associations":test_associations})
             }
             "impact" => {
+                let step = std::time::Instant::now();
                 let selector = string(args, "symbol")?;
                 let ranked = self.lookup_ranked(selector, &control)?;
                 let target = ranked[0].0;
                 let ambiguity = self.ambiguity_note(selector, &control);
+                kortex_core::trace("impact: resolve the name", step);
+                let step = std::time::Instant::now();
                 // Equally real declarations of one name (a function in two files, say) are all
                 // analysed and merged, so a shared name cannot hide callers.
                 let declaration = |s: &Symbol| {
@@ -885,7 +980,10 @@ impl Service {
                 truncated = t.truncated;
                 let direct = t.items.iter().filter(|i| i.depth == 1).count();
                 let indirect = t.items.len() - direct;
+                kortex_core::trace("impact: traverse", step);
+                let step = std::time::Instant::now();
                 let associations = test_map::associations(self, &t.items, &control)?;
+                kortex_core::trace("impact: test associations", step);
                 let mut likely_test_associations = associations;
                 for reach in &t.items {
                     if self
@@ -944,6 +1042,9 @@ impl Service {
                     .count();
                 let modules: std::collections::BTreeSet<String> =
                     by_file.keys().map(|p| risk::module_of(p)).collect();
+                let step = std::time::Instant::now();
+                let unseen: usize = targets.iter().map(|s| self.unseen_callers_of(s)).sum();
+                kortex_core::trace("impact: unseen callers", step);
                 let risk_report = risk::assess(&risk::Inputs {
                     name: &target.name,
                     path: &target.file_path,
@@ -953,7 +1054,7 @@ impl Service {
                     total_files: by_file.len(),
                     test_files,
                     modules: modules.len(),
-                    unseen_callers: targets.iter().map(|s| self.unseen_callers_of(s)).sum(),
+                    unseen_callers: unseen,
                 });
                 // Symbols ordered so that each dependent file appears early: a shortened list still
                 // names as many files as possible.
@@ -973,7 +1074,9 @@ impl Service {
                 let mut reached: std::collections::HashSet<&str> =
                     t.items.iter().map(|r| r.symbol_id.as_str()).collect();
                 reached.insert(target.symbol_id.as_str());
+                let step = std::time::Instant::now();
                 let affected_documents = docs::documents_for(self, &reached, &control)?;
+                kortex_core::trace("impact: documents", step);
                 let mut out = json!({"affected_documents":affected_documents,"target":target,"risk":risk_report["level"],"risk_score":risk_report["score"],"risk_factors":risk_report["factors"],"risk_basis":risk_report["basis"],"direct":direct,"indirect":indirect,"files":{"direct":direct_files,"total":by_file.len(),"tests":test_files,"modules":modules.len()},"affected_files":affected_files,"partial":t.ambiguous_relationships>0 || t.unresolved_relationships>0,"traversal":t,"symbols":symbols,"likely_tests":tests,"likely_test_associations":likely_test_associations});
                 if targets.len() > 1 {
                     out["targets"] = json!(targets.iter().map(|s| json!({"symbol_id":s.symbol_id,"kind":s.kind,"qualified_name":s.qualified_name,"file_path":s.file_path,"line":s.span.start_line})).collect::<Vec<_>>());
@@ -987,29 +1090,18 @@ impl Service {
                 let from = self.lookup_with_control(string(args, "from")?, &control)?;
                 let to = self.lookup_with_control(string(args, "to")?, &control)?;
                 let limits = self.limits(args)?;
-                let t = kortex_graph::traverse_with_control(
+                // Meet-in-the-middle search: examines a small part of the graph even from a hub, so
+                // the answer no longer depends on a small node budget.
+                let found = kortex_graph::find_path_with_control(
                     &self.snapshot,
                     &from.symbol_id,
-                    Direction::Downstream,
-                    &limits,
-                    false,
+                    &to.symbol_id,
+                    limits.depth.max(self.config.analysis.default_depth),
+                    250_000,
                     &control,
                 )?;
-                let path = if from.symbol_id == to.symbol_id {
-                    Some(vec![])
-                } else {
-                    t.items
-                        .iter()
-                        .find(|r| r.symbol_id == to.symbol_id)
-                        .map(|r| {
-                            r.edge_path
-                                .iter()
-                                .filter_map(|id| self.snapshot.edges.iter().find(|e| e.id == *id))
-                                .collect::<Vec<_>>()
-                        })
-                };
-                truncated = t.truncated;
-                json!({"from":from,"to":to,"found":path.is_some(),"path":path,"search_bounded":true,"partial":t.ambiguous_relationships>0 || t.unresolved_relationships>0})
+                truncated = found.truncated && found.path.is_none();
+                json!({"from":from,"to":to,"found":found.path.is_some(),"path":found.path,"search_bounded":found.truncated,"symbols_examined":found.visited,"partial":found.ambiguous_relationships>0 || found.unresolved_relationships>0})
             }
             "graph" => {
                 let target = self.lookup_with_control(string(args, "symbol")?, &control)?;
@@ -1033,10 +1125,19 @@ impl Service {
             }
             "changes" => self.change_analysis(args, &control)?,
             "routes" => {
-                let result = intelligence::discover(self, args, &control)?;
-                let (result, cursor) = intelligence::paginate(self, args, result)?;
+                let (result, cursor) = intelligence::discover_page(self, args, &control)?;
                 next_cursor = cursor;
                 result
+            }
+            "communities" | "flows" => {
+                let (data, cursor) = if operation == "flows" {
+                    flows::run(self, args, &control)?
+                } else {
+                    communities::run(self, args, &control)?
+                };
+                next_cursor = cursor;
+                truncated = data["truncated"].as_bool().unwrap_or(false);
+                data
             }
             "check" => rules::evaluate(self, args, &control)?,
             "docs" | "drift" => {
@@ -1051,6 +1152,7 @@ impl Service {
             }
             _ => return Err(Error::new("UNKNOWN_OPERATION", operation, 2)),
         };
+        kortex_core::trace(&format!("operation {operation}"), body_started);
         // A name that matched several symbols is no longer an error: the best match is used and the
         // alternatives are listed, so the reader can see and override the choice.
         if matches!(operation, "context" | "graph" | "docs") {
@@ -1081,16 +1183,15 @@ impl Service {
             execution::ResponseParts {
                 started,
                 freshness,
-                indexed_partial: self
-                    .snapshot
-                    .files
-                    .iter()
-                    .any(|f| !f.diagnostics.is_empty())
-                    || self
-                        .snapshot
-                        .diagnostics
+                indexed_partial: self.snapshot.files.iter().any(|f| {
+                    f.diagnostics
                         .iter()
-                        .any(|s| discovery_diagnostic_is_partial(s)),
+                        .any(|d| kortex_core::diagnostic_loses_data(d))
+                }) || self
+                    .snapshot
+                    .diagnostics
+                    .iter()
+                    .any(|s| discovery_diagnostic_is_partial(s)),
                 truncated,
                 next_cursor,
                 data,

@@ -28,6 +28,10 @@ pub struct SnapshotMetadata {
     /// Exact per-file diagnostic count; `None` for metadata written before it was recorded.
     #[serde(default)]
     pub parser_diagnostic_count: Option<usize>,
+    /// How many of those mean information was lost (syntax errors, limits); the rest are plain
+    /// facts such as a call whose target is computed at run time. `None` for older metadata.
+    #[serde(default)]
+    pub parser_loss_count: Option<usize>,
     /// Files excluded from the graph by resource limits (kortex_core::SKIPPED_DIAGNOSTIC).
     #[serde(default)]
     pub skipped_files: usize,
@@ -52,6 +56,17 @@ impl SnapshotMetadata {
             symbol_count: s.symbols().count(),
             edge_count: s.edges.len(),
             parser_diagnostic_count: Some(s.files.iter().map(|f| f.diagnostics.len()).sum()),
+            parser_loss_count: Some(
+                s.files
+                    .iter()
+                    .map(|f| {
+                        f.diagnostics
+                            .iter()
+                            .filter(|d| kortex_core::diagnostic_loses_data(d))
+                            .count()
+                    })
+                    .sum(),
+            ),
             skipped_files: s
                 .files
                 .iter()
@@ -278,19 +293,19 @@ impl ReadSession<'_> {
     ) -> Result<ReadPage<Edge>> {
         let bound = bounded_limit(limit)?;
         let sql = if incoming {
-            "SELECT data_json FROM edges WHERE generation_id=?1 AND target_id=?2 AND (?3 IS NULL OR id>?3) ORDER BY id LIMIT ?4"
+            "SELECT id,repo_id,source_id,target_id,kind,resolution,confidence,data_json FROM edges WHERE generation_id=?1 AND target_id=?2 AND (?3 IS NULL OR id>?3) ORDER BY id LIMIT ?4"
         } else {
-            "SELECT data_json FROM edges WHERE generation_id=?1 AND source_id=?2 AND (?3 IS NULL OR id>?3) ORDER BY id LIMIT ?4"
+            "SELECT id,repo_id,source_id,target_id,kind,resolution,confidence,data_json FROM edges WHERE generation_id=?1 AND source_id=?2 AND (?3 IS NULL OR id>?3) ORDER BY id LIMIT ?4"
         };
         let mut stmt = self.store.conn.prepare(sql).map_err(db_error)?;
         let rows = stmt
             .query_map(
                 params![self.metadata.generation_id, id, after_id, bound + 1],
-                |r| r.get::<_, String>(0),
+                |r| crate::edge_codec::edge_from_row(r, 0).map(|(edge, _)| edge),
             )
             .map_err(db_error)?;
         let mut items = rows
-            .map(|r| serde_json::from_str::<Edge>(&r.map_err(db_error)?).map_err(corrupt))
+            .map(|r| r.map_err(corrupt))
             .collect::<Result<Vec<_>>>()?;
         let more = items.len() > limit;
         items.truncate(limit);
@@ -317,6 +332,10 @@ impl ReadSession<'_> {
     /// Explicit same-generation fallback for operations that still require all facts.
     pub fn load(&self) -> Result<Snapshot> {
         self.store.load()
+    }
+    /// The same generation's graph for answering questions (no function-local bindings).
+    pub fn load_graph(&self) -> Result<Snapshot> {
+        self.store.load_graph()
     }
 }
 

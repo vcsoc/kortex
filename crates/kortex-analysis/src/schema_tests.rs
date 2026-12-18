@@ -42,6 +42,8 @@ fn real_outputs_and_inputs_validate_against_exported_json_schemas() {
         ("graph", json!({"symbol":"value"})),
         ("changes", json!({"unstaged":true})),
         ("routes", json!({})),
+        ("communities", json!({"min_size":1})),
+        ("flows", json!({"min_steps":1})),
         (
             "check",
             json!({"rules":[{"id":"no-other","kind":"forbid_dependency","from":{"path":"api.py","kinds":["function"]},"to":{"path":"api.py","kinds":["function"]}}]}),
@@ -91,6 +93,8 @@ fn real_outputs_and_inputs_validate_against_exported_json_schemas() {
         "changes",
         "status",
         "routes",
+        "communities",
+        "flows",
         "check",
         "list_repos",
         "files",

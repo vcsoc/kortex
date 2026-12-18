@@ -268,6 +268,7 @@ impl DifferentialStore {
             diagnostics: h.diagnostics,
             files,
             edges,
+            locals: Default::default(),
             memo: Default::default(),
         })
     }

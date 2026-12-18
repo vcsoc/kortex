@@ -16,9 +16,16 @@ fn fixture(files: &[(&str, &str)]) -> Snapshot {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, source).unwrap();
     }
-    index(root.path(), &Config::default(), &Options::default())
-        .unwrap()
-        .snapshot
+    index(
+        root.path(),
+        &Config::default(),
+        &Options {
+            keep_locals: true,
+            ..Options::default()
+        },
+    )
+    .unwrap()
+    .snapshot
 }
 fn sites<'a>(s: &'a Snapshot, kind: &str, name: &str) -> Vec<&'a Edge> {
     s.files

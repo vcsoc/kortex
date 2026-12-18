@@ -140,7 +140,8 @@ pub(super) fn add(
         .filter(|s| s.qualified_name == qualified && s.kind == kind)
         .count()
         .to_string();
-    let symbol_id = id(&[repo, &file.language, &file.path, kind, &qualified, &ordinal]);
+    let symbol_id =
+        kortex_core::short_id(&[repo, &file.language, &file.path, kind, &qualified, &ordinal]);
     let end = n
         .child_by_field_name("body")
         .map(|n| n.start_byte())

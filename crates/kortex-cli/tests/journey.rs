@@ -161,7 +161,7 @@ async fn real_sdk_stdio_client_calls_every_tool() {
     .unwrap()
     .unwrap();
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 12);
+    assert_eq!(tools.len(), 14);
     let resources = client.list_all_resources().await.unwrap();
     assert_eq!(resources.len(), 3);
     for uri in [

@@ -261,7 +261,7 @@ kortex --repo . changes --base main --head HEAD    <span class="c"># between rev
 
 <section id="routes">
   <h2>routes <span class="tag p1">preview</span></h2>
-  <p>Finds HTTP routes declared in framework code (FastAPI, Flask and Express) along with their handlers, consumers, tests and, optionally, a bounded set of related execution processes.</p>
+  <p>Finds HTTP routes declared in framework code (FastAPI, Flask, Express and NestJS) along with their handlers, consumers, tests and, optionally, a bounded set of related execution processes.</p>
 <pre><code>kortex --repo . routes --json
 kortex --repo . routes --framework fastapi --path-prefix /api --include-processes --limit 50</code></pre>
   <p>Coverage is incomplete: only routes with clear framework evidence are reported.</p>

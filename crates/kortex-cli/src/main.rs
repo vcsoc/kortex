@@ -147,6 +147,14 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         port: u16,
     },
+    /// Write a Markdown report of the whole project (overview, architecture diagram, areas, risks).
+    Report {
+        #[arg(default_value = ".", conflicts_with = "repo")]
+        path: PathBuf,
+        /// Write the report to this file instead of printing it.
+        #[arg(long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
     /// Validate a selected registered graph; automatic browser handoff is not yet available.
     Dashboard {
         #[arg(default_value = ".", conflicts_with = "repo")]
@@ -192,6 +200,10 @@ enum Command {
         direction: String,
         #[arg(long, default_value_t = 3)]
         depth: usize,
+        /// Also look for the same name in another project (its folder or repository id; repeatable).
+        /// The match is by name, so check the files it lists.
+        #[arg(long, value_name = "PROJECT")]
+        also: Vec<String>,
     },
     /// Find a proven chain of calls between two symbols.
     #[command(after_help = TRACE_EXAMPLE)]
@@ -233,12 +245,57 @@ enum Command {
         limit: usize,
         #[arg(long)]
         cursor: Option<String>,
-        #[arg(long, value_parser = ["fastapi", "flask", "express"])]
+        #[arg(long, value_parser = ["fastapi", "flask", "express", "nestjs"])]
         framework: Option<String>,
         #[arg(long)]
         path_prefix: Option<String>,
         #[arg(long)]
         include_processes: bool,
+    },
+    /// Execution flows: entry points (routes, main, exported functions nothing calls) and the
+    /// resolved call chains they reach, with the files and communities each one crosses.
+    Flows {
+        /// Follow only this entry symbol (name, path:name, qualified name or id).
+        #[arg(long)]
+        entry: Option<String>,
+        /// Only flows from this kind of entry point.
+        #[arg(long, value_parser = ["route", "main", "exported", "test"])]
+        kind: Option<String>,
+        /// Also start flows from test functions and follow calls into test files.
+        #[arg(long)]
+        include_tests: bool,
+        /// Call depth to follow (1..10).
+        #[arg(long, default_value_t = 6)]
+        depth: usize,
+        /// Most steps kept per flow (1..500).
+        #[arg(long, default_value_t = 40)]
+        max_steps: usize,
+        /// Fewest steps a flow must have to be listed (default 3, or 1 with --entry).
+        #[arg(long)]
+        min_steps: Option<usize>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    /// Communities: groups of symbols that call, reference and import each other far more than
+    /// the rest of the code. Give a community id (prefix) or name for its members.
+    Communities {
+        /// Community id (or unique id prefix) or exact name; omit to list communities.
+        community: Option<String>,
+        /// Smallest community to list (symbols, files not counted).
+        #[arg(long, default_value_t = 3)]
+        min_size: usize,
+        /// Also cluster test files (left out by default).
+        #[arg(long)]
+        include_tests: bool,
+        /// Clustering resolution (0.1..20): higher gives smaller, tighter communities.
+        #[arg(long)]
+        resolution: Option<f64>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long)]
+        cursor: Option<String>,
     },
     /// Show documents and requirements describing a symbol, or inventory indexed documents.
     Docs {
@@ -272,6 +329,9 @@ enum Command {
         /// Read the same JSON from a file (at most 64 KiB).
         #[arg(long, value_name = "FILE")]
         rules_file: Option<PathBuf>,
+        /// Find import cycles between files (a shortcut for a `forbid_cycles` rule over every file).
+        #[arg(long, conflicts_with_all = ["rules_json", "rules_file"])]
+        cycles: bool,
     },
     /// Run the MCP server on standard input/output so AI tools can query the graph.
     Mcp {
@@ -544,6 +604,44 @@ fn run(cli: Cli) -> Result<()> {
             }
             let view = kortex_analysis::open_graph_view(&id, &root, cli.config.as_deref())?;
             explore::run(view, port, !no_open, output)?;
+        }
+        Command::Report { path, output: file } => {
+            let selector = cli
+                .repo
+                .as_deref()
+                .or_else(|| path.to_str())
+                .ok_or_else(|| Error::new("PATH_REFUSED", "Expected UTF-8 project path", 8))?;
+            let (root, _) = resolve_selection(Some(selector), cli.config.as_deref())?;
+            let id = kortex_core::id(&["repository", &kortex_core::public_path(&root)]);
+            ReadService::open_registered(&id, &root, cli.config.as_deref())?;
+            kortex_analysis::ensure_graph_overview(&id, &root, cli.config.as_deref())?;
+            let view = kortex_analysis::open_graph_view(&id, &root, cli.config.as_deref())?;
+            let markdown = view.report()?;
+            match file {
+                Some(file) => {
+                    std::fs::write(&file, &markdown).map_err(|e| {
+                        Error::new(
+                            "WRITE_FAILED",
+                            format!("cannot write {}: {e}", file.display()),
+                            8,
+                        )
+                    })?;
+                    if output {
+                        println!(
+                            "{}",
+                            json!({"written":file.display().to_string(),"bytes":markdown.len()})
+                        );
+                    } else {
+                        println!(
+                            "Report written to {} ({} bytes)",
+                            file.display(),
+                            markdown.len()
+                        );
+                    }
+                }
+                None if output => println!("{}", json!({"markdown":markdown})),
+                None => print!("{markdown}"),
+            }
         }
         Command::Dashboard { path, check } => {
             if cli.repo.is_some() {
@@ -836,6 +934,7 @@ fn run(cli: Cli) -> Result<()> {
             emit_view("doctor", status, output);
         }
         command => {
+            let mut also_projects: Vec<String> = vec![];
             let (op, mut args, format, path) = match command {
                 Command::Status { path } => ("status", json!({}), None, path),
                 Command::Query {
@@ -878,12 +977,16 @@ fn run(cli: Cli) -> Result<()> {
                     symbol,
                     direction,
                     depth,
-                } => (
-                    "impact",
-                    json!({"symbol":symbol,"direction":direction,"depth":depth}),
-                    None,
-                    None,
-                ),
+                    also,
+                } => {
+                    also_projects = also;
+                    (
+                        "impact",
+                        json!({"symbol":symbol,"direction":direction,"depth":depth}),
+                        None,
+                        None,
+                    )
+                }
                 Command::Trace { from, to, depth } => (
                     "trace",
                     json!({"from":from,"to":to,"depth":depth}),
@@ -944,6 +1047,63 @@ fn run(cli: Cli) -> Result<()> {
                     }
                     ("routes", args, None, None)
                 }
+                Command::Flows {
+                    entry,
+                    kind,
+                    include_tests,
+                    depth,
+                    max_steps,
+                    min_steps,
+                    limit,
+                    cursor,
+                } => {
+                    let mut args = json!({"limit":limit,"include_tests":include_tests,"depth":depth,"max_steps":max_steps});
+                    for (key, value) in [("entry", entry), ("kind", kind), ("cursor", cursor)] {
+                        if let Some(value) = value {
+                            if key == "cursor" && (!value.starts_with("kx1.") || value.len() > 512)
+                            {
+                                return Err(Error::new(
+                                    "INVALID_CURSOR",
+                                    "expected shared generation-pinned cursor",
+                                    2,
+                                ));
+                            }
+                            args[key] = json!(value);
+                        }
+                    }
+                    if let Some(min_steps) = min_steps {
+                        args["min_steps"] = json!(min_steps);
+                    }
+                    ("flows", args, None, None)
+                }
+                Command::Communities {
+                    community,
+                    min_size,
+                    include_tests,
+                    resolution,
+                    limit,
+                    cursor,
+                } => {
+                    let mut args =
+                        json!({"limit":limit,"min_size":min_size,"include_tests":include_tests});
+                    if let Some(resolution) = resolution {
+                        args["resolution"] = json!(resolution);
+                    }
+                    for (key, value) in [("community", community), ("cursor", cursor)] {
+                        if let Some(value) = value {
+                            if key == "cursor" && (!value.starts_with("kx1.") || value.len() > 512)
+                            {
+                                return Err(Error::new(
+                                    "INVALID_CURSOR",
+                                    "expected shared generation-pinned cursor",
+                                    2,
+                                ));
+                            }
+                            args[key] = json!(value);
+                        }
+                    }
+                    ("communities", args, None, None)
+                }
                 Command::Docs {
                     symbol,
                     limit,
@@ -998,32 +1158,44 @@ fn run(cli: Cli) -> Result<()> {
                 Command::Check {
                     rules_json,
                     rules_file,
+                    cycles,
                 } => {
-                    let rules_json = match (rules_json, rules_file) {
-                        (Some(json), _) => json,
-                        (None, Some(file)) => {
-                            let meta = std::fs::metadata(&file)?;
-                            if meta.len() > 65536 {
+                    if cycles {
+                        let rules = json!({"rules_version":"1.0","max_violations":100,"rules":[{
+                            "id":"no-import-cycles","kind":"forbid_cycles",
+                            "from":{"path":"**"},"to":{"path":"**"},"edge_kinds":["IMPORTS"]}]});
+                        ("check", rules, None, None)
+                    } else {
+                        let rules_json = match (rules_json, rules_file) {
+                            (Some(json), _) => json,
+                            (None, Some(file)) => {
+                                let meta = std::fs::metadata(&file)?;
+                                if meta.len() > 65536 {
+                                    return Err(Error::new(
+                                        "INVALID_INPUT",
+                                        "rules file exceeds 64 KiB",
+                                        2,
+                                    ));
+                                }
+                                std::fs::read_to_string(&file)?
+                            }
+                            (None, None) => {
                                 return Err(Error::new(
-                                    "INVALID_INPUT",
-                                    "rules file exceeds 64 KiB",
+                                    "INVALID_USAGE",
+                                    "give --rules-json or --rules-file",
                                     2,
                                 ));
                             }
-                            std::fs::read_to_string(&file)?
-                        }
-                        (None, None) => {
+                        };
+                        if rules_json.len() > 65536 {
                             return Err(Error::new(
-                                "INVALID_USAGE",
-                                "give --rules-json or --rules-file",
+                                "INVALID_INPUT",
+                                "rules JSON exceeds 64 KiB",
                                 2,
                             ));
                         }
-                    };
-                    if rules_json.len() > 65536 {
-                        return Err(Error::new("INVALID_INPUT", "rules JSON exceeds 64 KiB", 2));
+                        ("check", serde_json::from_str(&rules_json)?, None, None)
                     }
-                    ("check", serde_json::from_str(&rules_json)?, None, None)
                 }
                 _ => return Err(Error::new("INVALID_COMMAND", "unexpected command", 2)),
             };
@@ -1059,7 +1231,11 @@ fn run(cli: Cli) -> Result<()> {
                 .transpose()?
                 .or(cli.repo.as_deref());
             let service = ReadService::open_selected(selector, cli.config.as_deref())?;
-            let result = service.execute_with_control(op, &args, &control)?;
+            let mut result = service.execute_with_control(op, &args, &control)?;
+            if op == "impact" && !also_projects.is_empty() {
+                result["data"]["other_repositories"] =
+                    impact_elsewhere(&also_projects, &args, cli.config.as_deref(), &control);
+            }
             let check_exit = if op == "check" {
                 result["data"]["exit_code"].as_i64().unwrap_or(7) as i32
             } else {
@@ -1078,13 +1254,46 @@ fn run(cli: Cli) -> Result<()> {
                     emit_named(result, output, &names)
                 }
             }
+            // The process is about to end: freeing millions of small allocations one by one would
+            // add seconds on a large index and the operating system reclaims them at once anyway.
             if check_exit != 0 {
-                drop(service);
                 std::process::exit(check_exit);
             }
+            std::mem::forget(service);
         }
     }
     Ok(())
+}
+/// The same impact question asked of other projects. They are matched by name only (nothing links a
+/// symbol in one project to a symbol in another), so each answer says so and names its files.
+fn impact_elsewhere(
+    projects: &[String],
+    args: &Value,
+    config: Option<&Path>,
+    control: &kortex_core::RequestControl,
+) -> Value {
+    let mut out = vec![];
+    for project in projects {
+        let entry = (|| -> Result<Value> {
+            let service = ReadService::open_selected(Some(project.as_str()), config)?;
+            let result = service.execute_with_control("impact", args, control)?;
+            let data = &result["data"];
+            Ok(json!({
+                "project": project,
+                "found": true,
+                "target": data["target"],
+                "risk": data["risk"],
+                "risk_score": data["risk_score"],
+                "files": data["files"],
+                "affected_files": data["affected_files"].as_array().map(|f| f.iter().take(50).cloned().collect::<Vec<_>>()),
+                "note": "matched by name; nothing links symbols across projects",
+            }))
+        })();
+        out.push(entry.unwrap_or_else(|error| {
+            json!({"project": project, "found": false, "error": error.code, "message": error.message})
+        }));
+    }
+    json!(out)
 }
 fn graphml(graph: &Value) -> String {
     fn escape(s: &str) -> String {

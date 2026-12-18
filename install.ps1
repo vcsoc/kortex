@@ -8,7 +8,7 @@
 # Re-run it at any time to upgrade. No administrator rights are needed.
 #
 # Options are environment variables (a piped script cannot take parameters):
-#   $env:KORTEX_VERSION = "v0.1.8"      install this release instead of the latest
+#   $env:KORTEX_VERSION = "v0.1.9"      install this release instead of the latest
 #   $env:KORTEX_INSTALL_DIR = "C:\tools"  install location
 #   $env:KORTEX_NO_MODIFY_PATH = "1"    do not change your PATH
 #   $env:KORTEX_NO_SETUP = "1"          do not register with AI tools

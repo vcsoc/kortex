@@ -25,6 +25,9 @@ pub(super) fn finish(root: Node<'_>, source: &str, file: &mut Sink) -> Result<()
         if matches!(file.language.as_str(), "javascript" | "typescript") {
             commonjs(n, source, file)?;
         }
+        if file.language == "python" {
+            python_types(n, source, file)?;
+        }
         if file.language == "go"
             && n.kind() == "method_declaration"
             && let (Some(receiver), Some(name)) = (
@@ -303,6 +306,172 @@ pub(super) fn finish(root: Node<'_>, source: &str, file: &mut Sink) -> Result<()
         let mut c = n.walk();
         for child in n.named_children(&mut c) {
             stack.push((child, depth + 1));
+        }
+    }
+    Ok(())
+}
+/// The one class a Python annotation names: `Cls`, `pkg.Cls`, `"Cls"`, `Optional[Cls]`, `Cls | None`,
+/// `Final[Cls]`, `Annotated[Cls, ...]`. Containers, builtins, bare `Final` and anything ambiguous
+/// give `None`, so a receiver is only typed when its class is unmistakable.
+fn python_class_name(annotation: &str) -> Option<String> {
+    let mut t = annotation
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\'')
+        .trim()
+        .to_owned();
+    for _ in 0..4 {
+        let inner = [
+            "Optional",
+            "Final",
+            "ClassVar",
+            "Annotated",
+            "typing.Optional",
+            "typing.Final",
+            "typing.Annotated",
+            "Union",
+            "typing.Union",
+        ]
+        .iter()
+        .find_map(|w| {
+            t.strip_prefix(w)
+                .and_then(|r| r.strip_prefix('['))
+                .and_then(|r| r.strip_suffix(']'))
+        })
+        .map(str::to_owned);
+        match inner {
+            Some(i) => {
+                // Annotated[T, meta] and Union[T, None]: keep the first member.
+                let mut depth = 0i32;
+                let mut end = i.len();
+                for (k, c) in i.char_indices() {
+                    match c {
+                        '[' | '(' => depth += 1,
+                        ']' | ')' => depth -= 1,
+                        ',' if depth == 0 => {
+                            end = k;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                let rest = i[end..].trim_start_matches(',').trim();
+                if !rest.is_empty()
+                    && !matches!(rest, "None" | "NoneType")
+                    && !rest.starts_with('.')
+                    && !rest.starts_with('"')
+                    && !rest.contains('=')
+                    && t.starts_with("Union")
+                {
+                    return None;
+                }
+                t = i[..end]
+                    .trim()
+                    .trim_matches(|c| c == '"' || c == '\'')
+                    .to_owned();
+            }
+            None => break,
+        }
+    }
+    // `Cls | None` (either order).
+    let members: Vec<&str> = t
+        .split('|')
+        .map(str::trim)
+        .filter(|m| !matches!(*m, "None" | ""))
+        .collect();
+    if members.len() != 1 {
+        return None;
+    }
+    let name = members[0];
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+        || matches!(
+            name,
+            "Final"
+                | "ClassVar"
+                | "Any"
+                | "object"
+                | "str"
+                | "int"
+                | "float"
+                | "bool"
+                | "bytes"
+                | "list"
+                | "dict"
+                | "set"
+                | "tuple"
+                | "frozenset"
+                | "None"
+                | "Callable"
+                | "type"
+                | "Type"
+                | "self"
+                | "Self"
+        )
+        || !name
+            .rsplit('.')
+            .next()
+            .is_some_and(|last| last.chars().next().is_some_and(char::is_uppercase))
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+/// Type facts for Python bindings: an annotation names the class (`declared_type`), otherwise a
+/// constructor-looking call on the right (`x = Cls(...)`, also under `await`) names it
+/// (`initializer_type`). Only class-looking (capitalised) names are used.
+fn python_types(n: Node<'_>, source: &str, file: &mut Sink) -> Result<()> {
+    let (name, annotation, value) = match n.kind() {
+        "assignment" => (
+            n.child_by_field_name("left"),
+            n.child_by_field_name("type"),
+            n.child_by_field_name("right"),
+        ),
+        "typed_parameter" => {
+            let mut c = n.walk();
+            let first = n.named_children(&mut c).find(|x| x.kind() == "identifier");
+            (first, n.child_by_field_name("type"), None)
+        }
+        "typed_default_parameter" => (
+            n.child_by_field_name("name"),
+            n.child_by_field_name("type"),
+            None,
+        ),
+        _ => return Ok(()),
+    };
+    let Some(name) = name.filter(|x| x.kind() == "identifier") else {
+        return Ok(());
+    };
+    let declared = annotation.and_then(|a| python_class_name(text(a, source)));
+    let initializer = if declared.is_none() {
+        value.and_then(|v| {
+            let v = if v.kind() == "await" {
+                v.named_child(0)?
+            } else {
+                v
+            };
+            if v.kind() != "call" {
+                return None;
+            }
+            let callee = text(v.child_by_field_name("function")?, source);
+            python_class_name(callee)
+        })
+    } else {
+        None
+    };
+    let (key, ty) = match (declared, initializer) {
+        (Some(t), _) => ("declared_type", t),
+        (None, Some(t)) => ("initializer_type", t),
+        _ => return Ok(()),
+    };
+    for i in 0..file.symbols.len() {
+        let s = &file.symbols[i];
+        if name.start_byte() <= s.span.start_byte
+            && s.span.end_byte <= name.end_byte()
+            && s.attributes["binding"] == true
+        {
+            file.attribute(i, key, json!(ty))?;
         }
     }
     Ok(())

@@ -21,6 +21,10 @@ pub struct Options {
     /// Fail the whole index on any resource limit instead of excluding the files that do
     /// not fit. The default excludes them deterministically and reports a partial index.
     pub strict_limits: bool,
+    /// Keep function-local bindings (parameters, variables inside functions) and their
+    /// relationships in the graph. Off by default: they are resolution inputs, not graph content.
+    /// Resolver tests turn it on to check how each use binds.
+    pub keep_locals: bool,
 }
 /// What the indexer is doing, for a progress display. `done`/`total` count the unit named in `detail`.
 #[derive(Debug, Clone)]
@@ -123,6 +127,24 @@ fn skipped_file(file: &ParsedFile, reason: &str) -> ParsedFile {
         import_spans: vec![],
         diagnostics: vec![format!("{SKIPPED_DIAGNOSTIC}: {reason}")],
     }
+}
+/// Marks a file left out on purpose because it is machine output, not source anyone reads.
+pub const GENERATED_DIAGNOSTIC: &str = "generated file not indexed";
+
+/// A JavaScript/TypeScript file that is a minified or bundled build artefact: long lines carrying
+/// thousands of one-letter bindings that only add noise (in one real repository 29% of all symbols
+/// came from such bundles). Judged from the text alone, never executed.
+pub fn looks_minified(language: &str, source: &str) -> bool {
+    if !matches!(language, "javascript" | "typescript") || source.len() < 8 * 1024 {
+        return false;
+    }
+    let mut lines = 0usize;
+    let mut longest = 0usize;
+    for line in source.split('\n') {
+        lines += 1;
+        longest = longest.max(line.len());
+    }
+    longest > 2_000 && source.len() / lines.max(1) > 200
 }
 fn is_skipped(file: &ParsedFile) -> bool {
     file.diagnostics
@@ -295,6 +317,8 @@ fn index_selected(
         (admission_rank(a), a).cmp(&(admission_rank(b), b))
     });
     let mut slots: Vec<Option<ParsedFile>> = vec![None; inventory.files.len()];
+    // Function-local bindings of reused files: put back before resolution (see `Snapshot::locals`).
+    let mut restored_locals = std::collections::BTreeMap::new();
     let mut admitted_bytes = vec![0usize; inventory.files.len()];
     let (mut parsed, mut reused, mut skipped) = (0usize, 0usize, 0usize);
     let total_files = inventory.files.len();
@@ -308,6 +332,24 @@ fn index_selected(
                 .par_iter()
                 .map(|&i| -> Result<Work> {
                     let file = &inventory.files[i];
+                    let language = kortex_repo::language(&file.path).unwrap_or("");
+                    if looks_minified(language, &file.source) {
+                        let empty = ParsedFile {
+                            path: file.path.clone(),
+                            language: language.to_owned(),
+                            content_hash: file.content_hash.clone(),
+                            size_bytes: file.source.len(),
+                            symbols: vec![],
+                            references: vec![],
+                            imports: vec![],
+                            import_scopes: vec![],
+                            import_spans: vec![],
+                            diagnostics: vec![format!(
+                                "{GENERATED_DIAGNOSTIC}: minified or bundled build output"
+                            )],
+                        };
+                        return Ok(Work::Parsed(Box::new(empty)));
+                    }
                     if let Some(f) = cached
                         .get(file.path.as_str())
                         .filter(|f| f.content_hash == file.content_hash)
@@ -339,6 +381,9 @@ fn index_selected(
             });
             match outcome {
                 Ok((Work::Cached(f), bytes)) => {
+                    if let Some(moved) = old.as_ref().and_then(|o| o.locals.get(&f.path)) {
+                        restored_locals.insert(f.path.clone(), moved.clone());
+                    }
                     slots[i] = Some(f.clone());
                     admitted_bytes[i] = bytes;
                     reused += 1;
@@ -402,8 +447,10 @@ fn index_selected(
         files,
         edges: vec![],
         diagnostics: inventory.diagnostics,
+        locals: restored_locals,
         memo: Default::default(),
     };
+    snapshot.restore_locals();
     let go_manifest =
         kortex_repo::read_confined(&root, "go.mod", config.repository.max_file_size_bytes)
             .unwrap_or_default();
@@ -508,6 +555,15 @@ fn index_selected(
             Err(error) => return Err(error),
         }
     };
+    // Resolution is done: keep the graph to declarations and module-level variables.
+    let (local_count, local_edges) = if options.keep_locals {
+        (0, 0)
+    } else {
+        snapshot.split_locals()
+    };
+    kortex_core::trace_note(&format!(
+        "locals: {local_count} function-local bindings and {local_edges} relationships left out of the graph"
+    ));
     if skipped > 0 {
         // First, so bounded diagnostic views always show it.
         snapshot.diagnostics.insert(0, format!(
@@ -749,5 +805,34 @@ mod tests {
                 r.snapshot.edges
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod minified_tests {
+    use super::looks_minified;
+
+    #[test]
+    fn bundles_are_recognised_and_ordinary_source_is_not() {
+        let bundle = format!("var a=1;{}\n", "function f(){return a}".repeat(400));
+        assert!(looks_minified("javascript", &bundle));
+        assert!(looks_minified("typescript", &bundle));
+        assert!(
+            !looks_minified("python", &bundle),
+            "only JS/TS bundles are judged"
+        );
+        let ordinary = "const value = compute(input);\nexport default value;\n".repeat(400);
+        assert!(!looks_minified("javascript", &ordinary));
+        assert!(
+            !looks_minified("javascript", "var a=1;"),
+            "tiny files are never bundles"
+        );
+        // A long data line inside an otherwise normal file is not a bundle.
+        let mixed = format!(
+            "{}const x = \"{}\";\n",
+            "let y = 1;\n".repeat(2000),
+            "z".repeat(2500)
+        );
+        assert!(!looks_minified("javascript", &mixed));
     }
 }

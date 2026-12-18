@@ -16,6 +16,8 @@ mod docs;
 mod emission_tests;
 mod extended;
 mod godot;
+#[cfg(test)]
+mod grammar_repair_tests;
 mod output;
 mod p0;
 mod semantic;
@@ -214,7 +216,7 @@ fn parse_impl(
         Instant::now() > deadline || control.is_some_and(|c| c.check().is_err())
     };
     let bytes = source.as_bytes();
-    let tree = parser
+    let mut tree = parser
         .parse_with_options(
             &mut |offset, _| &bytes[offset..],
             None,
@@ -225,6 +227,25 @@ fn parse_impl(
                 .and_then(|c| c.check().err())
                 .unwrap_or_else(|| Error::new("PARSE_TIMEOUT", "parser exceeded five seconds", 9))
         })?;
+    // The TypeScript grammar cannot read two ordinary things: an `import("module")` type inside type
+    // arguments (`original<typeof import('./api')>()`, common in test mocks) and a variable called
+    // `unique` (`i < unique.length`), and then misreads the rest of the statement. Parse a copy with
+    // those spellings changed to others of the same length, so every position still matches the real
+    // source (names are read from the real text); keep it only when it removes every syntax error.
+    if matches!(lang, "typescript" | "javascript")
+        && tree.root_node().has_error()
+        && let Some(blanked) = repair_for_grammar(source, path.ends_with("x"))
+    {
+        let blanked_bytes = blanked.as_bytes();
+        if let Some(retry) = parser.parse_with_options(
+            &mut |offset, _| &blanked_bytes[offset..],
+            None,
+            Some(ParseOptions::new().progress_callback(&mut cancel)),
+        ) && !retry.root_node().has_error()
+        {
+            tree = retry;
+        }
+    }
     if let Some(control) = control {
         control.check()?;
     }
@@ -240,7 +261,7 @@ fn parse_impl(
         output_limits,
         control,
     )?;
-    let file_id = id(&[repo, lang, path, "file"]);
+    let file_id = kortex_core::short_id(&[repo, lang, path, "file"]);
     if lang == "gdscript" {
         godot::script(tree.root_node(), source, &mut file, &file_id, "", 0)?;
     } else if config::supports(lang) {
@@ -268,6 +289,131 @@ fn parse_impl(
     file.checkpoint()?;
     Ok(file.finish())
 }
+/// A copy of `source` with the spellings the TypeScript grammar cannot read changed to readable ones
+/// of the same byte length: `import("module")` types in type arguments become `any`, and the
+/// identifier `unique` (not the `unique symbol` type) becomes `uniquf`. `None` when nothing changed.
+fn repair_for_grammar(source: &str, jsx: bool) -> Option<String> {
+    let mut text = blank_import_types(source);
+    let current = text.as_deref().unwrap_or(source);
+    let bytes = current.as_bytes();
+    let mut out: Option<Vec<u8>> = None;
+    let mut from = 0;
+    while let Some(at) = current[from..].find("unique") {
+        let start = from + at;
+        let end = start + 6;
+        from = end;
+        let word = |b: Option<&u8>| {
+            b.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$')
+        };
+        if (start > 0 && word(bytes.get(start - 1))) || word(bytes.get(end)) {
+            continue;
+        }
+        if current[end..].trim_start().starts_with("symbol") {
+            continue;
+        }
+        out.get_or_insert_with(|| bytes.to_vec())[end - 1] = b'f';
+    }
+    if let Some(out) = out {
+        text = String::from_utf8(out).ok();
+    }
+    // JSX text containing a bare ampersand (`<h3>Tom & Jerry</h3>`) is valid JSX but the grammar reads
+    // the `&` as an operator. Only a space-ampersand-space followed by a closing tag on the same line
+    // is changed, so an expression such as `a & b` is left alone.
+    if jsx {
+        let current = text.as_deref().unwrap_or(source);
+        let mut out: Option<Vec<u8>> = None;
+        let mut from = 0;
+        while let Some(at) = current[from..].find(" & ") {
+            let amp = from + at + 1;
+            from = amp + 1;
+            let line_end = current[amp..].find('\n').map_or(current.len(), |n| amp + n);
+            if current[amp..line_end].contains("</") {
+                out.get_or_insert_with(|| current.as_bytes().to_vec())[amp] = b'a';
+            }
+        }
+        if let Some(out) = out {
+            text = String::from_utf8(out).ok();
+        }
+    }
+    text
+}
+
+/// A copy of `source` in which every `import("module")` type written as a type argument is replaced
+/// by `any` and spaces of the same byte length; `None` when there is nothing to replace.
+fn blank_import_types(source: &str) -> Option<String> {
+    let bytes = source.as_bytes();
+    let mut out = bytes.to_vec();
+    let mut changed = false;
+    let mut from = 0;
+    while let Some(at) = source[from..].find("import(") {
+        let import = from + at;
+        from = import + 7;
+        // Optional `typeof ` before it, then the argument must follow `<` or `,` (a type argument).
+        let mut start = import;
+        let before = source[..import].trim_end();
+        if let Some(rest) = before.strip_suffix("typeof")
+            && !rest.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$')
+        {
+            start = rest.len();
+        }
+        let lead = source[..start].trim_end();
+        if !(lead.ends_with('<') || lead.ends_with(',')) {
+            continue;
+        }
+        // The quoted module, then `)`.
+        let mut at = import + 7;
+        while bytes.get(at).is_some_and(|b| b.is_ascii_whitespace()) {
+            at += 1;
+        }
+        let Some(&quote) = bytes.get(at).filter(|b| matches!(**b, b'\'' | b'"')) else {
+            continue;
+        };
+        at += 1;
+        while bytes.get(at).is_some_and(|b| *b != quote && *b != b'\n') {
+            at += 1;
+        }
+        if bytes.get(at) != Some(&quote) {
+            continue;
+        }
+        at += 1;
+        while bytes.get(at).is_some_and(|b| b.is_ascii_whitespace()) {
+            at += 1;
+        }
+        if bytes.get(at) != Some(&b')') {
+            continue;
+        }
+        at += 1;
+        // Optional member path: `.Name.Other`.
+        while bytes.get(at) == Some(&b'.') {
+            let mut end = at + 1;
+            while bytes
+                .get(end)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$')
+            {
+                end += 1;
+            }
+            if end == at + 1 {
+                break;
+            }
+            at = end;
+        }
+        // Only a type argument position: the next significant character closes or continues the list.
+        let tail = source[at..].trim_start();
+        if !(tail.starts_with('>') || tail.starts_with(',')) {
+            continue;
+        }
+        out[start..at].fill(b' ');
+        out[start..start + 3].copy_from_slice(b"any");
+        changed = true;
+        from = at;
+    }
+    if changed {
+        String::from_utf8(out).ok()
+    } else {
+        None
+    }
+}
+
 /// Tree-sitter reports invisible zero-width tokens the grammar inserted (for example Kotlin's
 /// automatic statement separators) as MISSING. They carry no source text, so facts stay complete.
 fn syntax_error(root: Node<'_>, lang: &str) -> bool {
@@ -314,9 +460,17 @@ fn file_node<'a>(
         control,
     )?;
     if root.is_some_and(|n| syntax_error(n, lang)) {
-        file.diagnostic(format!("{path}: syntax errors; facts may be partial"))?;
+        if lang == "sql" {
+            // The grammar is generic SQL: PostgreSQL's `DO $$` blocks, policies and `USING x::type`
+            // clauses are not read, while the tables, columns and indexes around them still are.
+            file.diagnostic(format!(
+                "{path}: SQL dialect syntax not fully read; tables, columns and indexes are still extracted"
+            ))?;
+        } else {
+            file.diagnostic(format!("{path}: syntax errors; facts may be partial"))?;
+        }
     }
-    let file_id = id(&[repo, lang, path, "file"]);
+    let file_id = kortex_core::short_id(&[repo, lang, path, "file"]);
     file.symbol(Symbol {
         symbol_id: file_id.clone(),
         symbol_revision_id: id(&[&file_id, &file.content_hash]),
@@ -449,7 +603,8 @@ fn walk(
             .filter(|s| s.qualified_name == qualified.as_ref() && s.kind == kind)
             .count()
             .to_string();
-        let symbol_id = id(&[repo, &file.language, &file.path, kind, &qualified, &ordinal]);
+        let symbol_id =
+            kortex_core::short_id(&[repo, &file.language, &file.path, kind, &qualified, &ordinal]);
         let prev = n.prev_named_sibling();
         let doc = prev
             .filter(|p| p.kind().contains("comment"))

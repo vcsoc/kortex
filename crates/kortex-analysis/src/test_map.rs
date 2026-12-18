@@ -79,23 +79,34 @@ pub fn evidenced_tests(
     candidates: &BTreeSet<String>,
     control: &RequestControl,
 ) -> Result<BTreeMap<String, Value>> {
-    let mut out = BTreeMap::new();
-    for edge in &service.snapshot.edges {
-        control.check()?;
-        if !(edge.kind == "TESTS"
-            && matches!(edge.resolution.as_str(), "exact" | "inferred")
-            && edge
-                .target_id
-                .as_deref()
-                .is_some_and(|id| service.snapshot.symbol(id).is_some())
-            && service.snapshot.symbol(&edge.source_id).is_some()
-            && !edge.evidence.is_empty()
-            && !edge.resolver.is_empty())
-        {
-            continue;
+    // The persisted TESTS edges are the same for every question about one snapshot: scan the
+    // millions of edges once and share the result (a route listing asks hundreds of times).
+    let key = format!(
+        "tests-edges:{}:{}",
+        service.snapshot.generation_id,
+        service.snapshot.edges.len()
+    );
+    let persisted = service.snapshot.memo.try_cached(&key, || {
+        let mut out: BTreeMap<String, Value> = BTreeMap::new();
+        for edge in &service.snapshot.edges {
+            control.check()?;
+            if !(edge.kind == "TESTS"
+                && matches!(edge.resolution.as_str(), "exact" | "inferred")
+                && edge
+                    .target_id
+                    .as_deref()
+                    .is_some_and(|id| service.snapshot.symbol(id).is_some())
+                && service.snapshot.symbol(&edge.source_id).is_some()
+                && !edge.evidence.is_empty()
+                && !edge.resolver.is_empty())
+            {
+                continue;
+            }
+            out.insert(edge.source_id.clone(),json!({"framework":"indexed-tests-edge","edge_id":edge.id,"evidence":edge.evidence,"source_span":edge.source_span}));
         }
-        out.insert(edge.source_id.clone(),json!({"framework":"indexed-tests-edge","edge_id":edge.id,"evidence":edge.evidence,"source_span":edge.source_span}));
-    }
+        Ok::<_, kortex_core::Error>(out)
+    })?;
+    let mut out = (*persisted).clone();
     for file in &service.snapshot.files {
         control.check()?;
         if !matches!(file.language.as_str(), "rust" | "python")

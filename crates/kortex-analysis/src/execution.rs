@@ -72,6 +72,31 @@ pub(crate) fn freshness_header(
             && &head == header.git_head,
     )
 }
+type Prefetched = (
+    std::path::PathBuf,
+    std::thread::JoinHandle<Result<kortex_repo::Inventory>>,
+);
+static PREFETCH: std::sync::Mutex<Option<Prefetched>> = std::sync::Mutex::new(None);
+
+/// Start discovering and hashing the working tree now, on another thread, so that it overlaps with
+/// loading the index (each takes seconds on a large repository). `freshness_files` collects it.
+pub(crate) fn prefetch_freshness(root: &Path, config: &Config, control: &RequestControl) {
+    let (root_owned, config, control) = (root.to_path_buf(), config.clone(), control.clone());
+    let handle = std::thread::spawn({
+        let root = root_owned.clone();
+        move || kortex_repo::discover_with_control(&root, &config, &control)
+    });
+    if let Ok(mut slot) = PREFETCH.lock() {
+        *slot = Some((root_owned, handle));
+    }
+}
+fn take_prefetched(root: &Path) -> Option<Result<kortex_repo::Inventory>> {
+    let taken = PREFETCH.lock().ok()?.take()?;
+    if taken.0 != root {
+        return None;
+    }
+    taken.1.join().ok()
+}
 pub(crate) fn freshness_files<'a>(
     root: &Path,
     config: &Config,
@@ -81,7 +106,10 @@ pub(crate) fn freshness_files<'a>(
     control.check()?;
     // Discovery still reads/hashes every source; no metadata-only freshness shortcut.
     let discovered = std::time::Instant::now();
-    let inventory = kortex_repo::discover_with_control(root, config, control)?;
+    let inventory = match take_prefetched(root) {
+        Some(result) => result?,
+        None => kortex_repo::discover_with_control(root, config, control)?,
+    };
     kortex_core::trace("freshness: discover and hash the working tree", discovered);
     control.check()?;
     let mut before = before;
@@ -140,7 +168,7 @@ pub(crate) fn finish(
     } else {
         vec!["Index does not match repository state; citations refer to indexed generation."]
     };
-    if operation == "changes"
+    if matches!(operation, "changes" | "communities" | "flows")
         && let Some(items) = data["warnings"].as_array()
     {
         warnings.extend(items.iter().filter_map(Value::as_str));
@@ -196,10 +224,12 @@ pub(crate) fn finish(
                 continue;
             }
         }
-        if !matches!(operation, "query" | "routes" | "files" | "docs" | "drift")
-            || response["data"]["items"]
-                .as_array()
-                .is_none_or(|items| items.len() <= 1)
+        if !matches!(
+            operation,
+            "query" | "routes" | "files" | "docs" | "drift" | "communities" | "flows"
+        ) || response["data"]["items"]
+            .as_array()
+            .is_none_or(|items| items.len() <= 1)
         {
             // Operations that return several lists (changes, context, impact...) give up the tail of
             // their longest list instead of failing: the answer is marked truncated and says which.

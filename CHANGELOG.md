@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.9 - Complete coverage, a smaller graph, routes, flows, communities, cycles, report and PDF export
+
+Driven by a Kortex vs GitNexus comparison on a 13,000-file Python/TypeScript monorepo and a 2,200-file NestJS/React repository (reports under `bench/compare`).
+
+- **Everything is indexed.** On the large repository 5,889 files (almost all tests) used to be dropped because relationships were measured in verbose JSON bytes and hit a 2 GiB cap; test coverage was 5%. Relationships are now smaller (32-hex ids, compact stored form) and the cap is 4 GiB, so all source files are indexed. Minified or bundled JavaScript/TypeScript build output (29% of that repository's symbols) is left out on purpose and listed as "generated file not indexed".
+- **A much smaller graph and index.** Function-local bindings (parameters and variables inside functions) are resolution inputs, not graph content: they are no longer stored as symbols or relationships (about 37% of nodes and 46% of relationships on both test repositories) but are kept so an incremental index resolves exactly like a full one (`Snapshot::locals`, new test `locals_graph`). Symbol, file and relationship ids are 128 bits (32 hex) instead of 256; relationship rows keep only what the table columns do not already hold; each file's table row keeps a summary instead of a second copy of its facts. Athena index 1,654 MB -> 613 MB; see `docs/PERFORMANCE.md` for the large repository. Older indexes are rebuilt by the next `kortex index` (parser version bump).
+- **Faster commands.** The snapshot is stored as independent compressed parts that load on all cores, and commands skip the function-local bindings they never use.
+- **Routes.** FastAPI `APIRouter(prefix=)` and `include_router`, Flask `Blueprint`, Express `Router` with `app.use`, and NestJS controllers (`@Controller` plus `@Get`/`@Post`...); mounted paths are exact where established and `inferred` with `mounted:false` where not. 95.6% of a 1,024-decorator ground truth on the large repository and 99.9% on Athena. Route listing no longer reads every file: it chooses candidates from index facts and renders only the requested page.
+- **New: `kortex flows` and `kortex communities`.** Execution flows follow resolved calls from routes, `main` and exported entry points; communities are deterministic Louvain clusters of the resolved graph with name, cohesion and neighbours. Also MCP tools and HTTP routes.
+- **New: `kortex check --cycles`** finds import cycles between files and shows a concrete closed path; `forbid_cycles` is a rule kind. Python `from package import module` now links to the submodule's file. Per-call "dynamic callee" notes no longer mark every answer "partial".
+- **New: `kortex report`** and the explorer's burger-menu **Create report** write a Markdown report of a project (overview, architecture graph as Mermaid and a table, areas, entry points and routes, most-connected symbols, external dependencies, docs, tests, index details); **Export to PDF** saves the current graph view with legend, details and lists (own PDF writer, no new dependency).
+- **New: `kortex impact --also PROJECT`** asks the same question of other projects by name.
+- **Search.** `query` returns `data.layers.best`: both layers fused so a word-and-meaning agreement ranks first; shown first in the table.
+- **Honest wording.** Index-stale notice says what changed; `check` completeness ignores informational notes.
+
 ## 0.1.8 - Impact accuracy, explainable risk, faster loads
 
 - Impact recall on a 12-symbol Athena battery rose from 44% to 95% of the files that truly use a symbol (a widely used decorator went from 4 of 39 files to 39 of 39). Two parser bugs: identifiers inside call arguments (`useClass: JwtAuthGuard`, `{ provide: X, useValue: Y }`) and inside decorators (`@UseGuards(JwtAuthGuard)`, `@TenantId()`) lost their REFERENCES; and an oversize answer trimmed the per-file list instead of the raw traversal. Parser version bumped, so `kortex index` re-parses once.

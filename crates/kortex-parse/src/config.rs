@@ -113,7 +113,7 @@ fn key_symbol(
         .filter(|s| s.qualified_name == qualified)
         .count()
         .to_string();
-    let symbol_id = id(&[
+    let symbol_id = kortex_core::short_id(&[
         w.repo,
         &file.language,
         &file.path,

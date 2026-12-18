@@ -160,9 +160,19 @@ pub fn input_schema(operation: &str) -> Value {
         }
         "routes" => {
             add(
-                json!({"limit":{"type":"integer","minimum":1,"maximum":500},"cursor":nullable(string()),"framework":{"type":"string","enum":["fastapi","flask","express"]},"path_prefix":{"type":"string","maxLength":4096},"include_processes":{"type":"boolean"}}),
+                json!({"limit":{"type":"integer","minimum":1,"maximum":2000},"cursor":nullable(string()),"framework":{"type":"string","enum":["fastapi","flask","express","nestjs"]},"path_prefix":{"type":"string","maxLength":4096},"include_processes":{"type":"boolean"}}),
             );
             add(bounds);
+        }
+        "communities" => {
+            add(
+                json!({"limit":{"type":"integer","minimum":1,"maximum":500},"cursor":nullable(string()),"min_size":{"type":"integer","minimum":1,"maximum":100000},"community":string(),"include_tests":{"type":"boolean"},"resolution":{"type":"number","minimum":0.1,"maximum":20}}),
+            );
+        }
+        "flows" => {
+            add(
+                json!({"limit":{"type":"integer","minimum":1,"maximum":500},"cursor":nullable(string()),"entry":string(),"kind":{"type":"string","enum":["route","main","exported","test"]},"include_tests":{"type":"boolean"},"depth":{"type":"integer","minimum":1,"maximum":10},"min_steps":{"type":"integer","minimum":1,"maximum":100},"max_steps":{"type":"integer","minimum":1,"maximum":500},"resolution":{"type":"number","minimum":0.1,"maximum":20}}),
+            );
         }
         "docs" => {
             add(
@@ -176,7 +186,7 @@ pub fn input_schema(operation: &str) -> Value {
         }
         "check" => {
             let selector = json!({"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1,"maxLength":1024},"kinds":{"type":"array","maxItems":32,"items":string()}}});
-            let rule = json!({"type":"object","additionalProperties":false,"required":["id","kind","from","to"],"properties":{"id":{"type":"string","minLength":1,"maxLength":128},"kind":{"const":"forbid_dependency","type":"string"},"from":selector,"to":selector,"edge_kinds":{"type":"array","minItems":1,"maxItems":10,"items":{"type":"string","enum":["CALLS","IMPORTS","REFERENCES","DEPENDS_ON","INHERITS","IMPLEMENTS","USES_TYPE","READS","WRITES","TESTS"]}},"max_depth":{"type":"integer","minimum":1,"maximum":10}}});
+            let rule = json!({"type":"object","additionalProperties":false,"required":["id","kind","from","to"],"properties":{"id":{"type":"string","minLength":1,"maxLength":128},"kind":{"enum":["forbid_dependency","forbid_cycles"],"type":"string"},"from":selector,"to":selector,"edge_kinds":{"type":"array","minItems":1,"maxItems":10,"items":{"type":"string","enum":["CALLS","IMPORTS","REFERENCES","DEPENDS_ON","INHERITS","IMPLEMENTS","USES_TYPE","READS","WRITES","TESTS"]}},"max_depth":{"type":"integer","minimum":1,"maximum":10}}});
             add(
                 json!({"rules_version":{"type":"string","const":"1.0"},"rules":{"type":"array","minItems":1,"maxItems":100,"items":rule},"max_violations":{"type":"integer","minimum":1,"maximum":500}}),
             );
@@ -329,7 +339,7 @@ pub fn response_schema(operation: &str) -> Value {
             ],
         ),
         "trace" => object(
-            json!({"from":reference("symbol"),"to":reference("symbol"),"found":{"type":"boolean"},"path":nullable(edges),"search_bounded":{"const":true}}),
+            json!({"from":reference("symbol"),"to":reference("symbol"),"found":{"type":"boolean"},"path":nullable(edges),"search_bounded":{"type":"boolean"},"symbols_examined":{"type":"integer","minimum":0}}),
             &["from", "to", "found", "path", "search_bounded"],
         ),
         "graph" => object(json!({"nodes":symbols,"edges":edges}), &["nodes", "edges"]),
@@ -349,6 +359,21 @@ pub fn response_schema(operation: &str) -> Value {
             json!({"items":array(reference("route")),"diagnostics":array(object(json!({"path":string(),"message":string(),"location":reference("location")}),&["path","message"])),"partial":{"type":"boolean"},"truncated":{"type":"boolean"}}),
             &["items", "diagnostics", "partial", "truncated"],
         ),
+        "communities" => object(
+            json!({"mode":{"enum":["list","detail"]},"summary":{"type":"object"},"community":nullable(reference("community")),"items":array(json!({"anyOf":[reference("community"),reference("community_member")]})),"total_members":{"type":"integer","minimum":0},"warnings":array(string()),"partial":{"type":"boolean"},"truncated":{"type":"boolean"}}),
+            &[
+                "mode",
+                "summary",
+                "items",
+                "warnings",
+                "partial",
+                "truncated",
+            ],
+        ),
+        "flows" => object(
+            json!({"summary":{"type":"object"},"items":array(reference("flow")),"warnings":array(string()),"partial":{"type":"boolean"},"truncated":{"type":"boolean"}}),
+            &["summary", "items", "warnings", "partial", "truncated"],
+        ),
         "docs" | "drift" => object(
             json!({"schema_version":string(),"operation":string(),"mode":string(),"summary":{"type":"object"},"totals":{"type":"object"},"symbol":{"type":"object"},"has_doc_comment":{"type":"boolean"},"documented_by_documents":{"type":"boolean"},"limitations":array(string()),"items":array(json!({"type":"object"})),"partial":{"type":"boolean"},"truncated":{"type":"boolean"}}),
             &[
@@ -360,7 +385,7 @@ pub fn response_schema(operation: &str) -> Value {
             ],
         ),
         "check" => object(
-            json!({"rules_version":{"const":"1.0"},"passed":{"type":"boolean"},"complete":{"type":"boolean"},"exit_code":{"enum":[0,7,10]},"violations":array(object(json!({"rule_id":string(),"source_id":string(),"target_id":string(),"edge_path":array(string()),"edges":edges,"confidence":{"type":"number"}}),&["rule_id","source_id","target_id","edge_path","edges","confidence"])),"uncertain":array(object(json!({"rule_id":string(),"edge_id":string(),"resolution":string(),"candidates":array(string()),"evidence":string()}),&["rule_id","edge_id","resolution","candidates","evidence"])),"rules_evaluated":{"type":"integer"},"evaluated":array(object(json!({"rule_id":string(),"sources_examined":{"type":"integer"},"edges_examined":{"type":"integer"},"complete":{"type":"boolean"}}),&["rule_id","sources_examined","edges_examined","complete"])),"partial":{"type":"boolean"},"truncated":{"type":"boolean"}}),
+            json!({"rules_version":{"const":"1.0"},"passed":{"type":"boolean"},"complete":{"type":"boolean"},"exit_code":{"enum":[0,7,10]},"violations":array(object(json!({"rule_id":string(),"source_id":string(),"target_id":string(),"edge_path":array(string()),"edges":edges,"confidence":{"type":"number"},"cycle_size":{"type":"integer"},"files":array(string())}),&["rule_id","source_id","target_id","edge_path","edges","confidence"])),"uncertain":array(object(json!({"rule_id":string(),"edge_id":string(),"resolution":string(),"candidates":array(string()),"evidence":string()}),&["rule_id","edge_id","resolution","candidates","evidence"])),"rules_evaluated":{"type":"integer"},"evaluated":array(object(json!({"rule_id":string(),"sources_examined":{"type":"integer"},"edges_examined":{"type":"integer"},"complete":{"type":"boolean"}}),&["rule_id","sources_examined","edges_examined","complete"])),"partial":{"type":"boolean"},"truncated":{"type":"boolean"}}),
             &[
                 "rules_version",
                 "passed",
@@ -458,7 +483,7 @@ pub fn response_schema(operation: &str) -> Value {
         ],
     );
     let route = object(
-        json!({"route_id":string(),"framework":{"enum":["fastapi","flask","express"]},"http_method":{"enum":["GET","POST","PUT","PATCH","DELETE","OPTIONS","HEAD"]},"path":string(),"handler_id":string(),"location":reference("location"),"confidence":{"type":"number"},"resolution":{"const":"exact"},"provenance":reference("provenance"),"consumers":array(object(json!({"symbol_id":string(),"edge_id":string(),"kind":{"const":"direct_handler_call"},"resolution":string(),"confidence":{"type":"number"},"evidence":{"type":"string"},"source_span":reference("span")}),&["symbol_id","edge_id","kind","resolution","confidence","evidence","source_span"])),"tests":array(object(json!({"symbol_id":string(),"edge_path":array(string()),"confidence":{"type":"number"}}),&["symbol_id","edge_path","confidence"])),"process":nullable(process),"partial":{"type":"boolean"},"truncated":{"type":"boolean"}}),
+        json!({"route_id":string(),"framework":{"enum":["fastapi","flask","express","nestjs"]},"http_method":{"enum":["GET","POST","PUT","PATCH","DELETE","OPTIONS","HEAD"]},"path":string(),"handler_id":string(),"location":reference("location"),"confidence":{"type":"number"},"resolution":{"enum":["exact","inferred"]},"mounted":{"type":"boolean"},"notes":array(string()),"provenance":reference("provenance"),"consumers":array(object(json!({"symbol_id":string(),"edge_id":string(),"kind":{"const":"direct_handler_call"},"resolution":string(),"confidence":{"type":"number"},"evidence":{"type":"string"},"source_span":reference("span")}),&["symbol_id","edge_id","kind","resolution","confidence","evidence","source_span"])),"tests":array(object(json!({"symbol_id":string(),"edge_path":array(string()),"confidence":{"type":"number"}}),&["symbol_id","edge_path","confidence"])),"process":nullable(process),"partial":{"type":"boolean"},"truncated":{"type":"boolean"}}),
         &[
             "route_id",
             "framework",
@@ -472,6 +497,56 @@ pub fn response_schema(operation: &str) -> Value {
             "consumers",
             "tests",
             "process",
+            "truncated",
+        ],
+    );
+    let community = object(
+        json!({"community_id":string(),"name":{"type":"string"},"size":{"type":"integer","minimum":0},"file_count":{"type":"integer","minimum":0},"cohesion":{"type":"number","minimum":0,"maximum":1},"top_symbols":array(object(json!({"symbol_id":string(),"name":string(),"kind":string(),"file_path":string(),"line":{"type":"integer"},"connections":{"type":"number"}}),&["symbol_id","name","kind","file_path","line","connections"])),"top_files":array(object(json!({"path":string(),"symbols":{"type":"integer"}}),&["path","symbols"])),"neighbours":array(object(json!({"community_id":string(),"size":{"type":"integer"},"link_weight":{"type":"number"}}),&["community_id","size","link_weight"]))}),
+        &[
+            "community_id",
+            "name",
+            "size",
+            "file_count",
+            "cohesion",
+            "top_symbols",
+            "top_files",
+            "neighbours",
+        ],
+    );
+    let community_member = object(
+        json!({"symbol_id":string(),"name":string(),"qualified_name":{"type":"string"},"kind":string(),"file_path":string(),"line":{"type":"integer"}}),
+        &["symbol_id", "name", "kind", "file_path", "line"],
+    );
+    let flow_step = object(
+        json!({"symbol_id":string(),"name":string(),"kind":string(),"file_path":string(),"line":{"type":"integer"},"depth":{"type":"integer","minimum":0},"resolution":nullable(string()),"confidence":nullable(json!({"type":"number"})),"edge_id":string()}),
+        &[
+            "symbol_id",
+            "name",
+            "kind",
+            "file_path",
+            "line",
+            "depth",
+            "resolution",
+            "confidence",
+        ],
+    );
+    let flow = object(
+        json!({"flow_id":string(),"name":{"type":"string"},"entry_kind":{"enum":["route","main","exported","test","selected"]},"entry":object(json!({"symbol_id":string(),"name":string(),"qualified_name":{"type":"string"},"kind":string(),"file_path":string(),"line":{"type":"integer"}}),&["symbol_id","name","kind","file_path","line"]),"routes":array(string()),"step_count":{"type":"integer","minimum":1},"depth":{"type":"integer","minimum":0},"file_count":{"type":"integer","minimum":1},"files":array(string()),"community_count":{"type":"integer","minimum":0},"communities":array(object(json!({"community_id":string(),"name":{"type":"string"},"size":{"type":"integer"}}),&["community_id","name","size"])),"steps":array(reference("flow_step")),"weakest_confidence":{"type":"number"},"unresolved_calls":{"type":"integer","minimum":0},"partial":{"type":"boolean"},"truncated":{"type":"boolean"}}),
+        &[
+            "flow_id",
+            "name",
+            "entry_kind",
+            "entry",
+            "step_count",
+            "depth",
+            "file_count",
+            "files",
+            "community_count",
+            "communities",
+            "steps",
+            "weakest_confidence",
+            "unresolved_calls",
+            "partial",
             "truncated",
         ],
     );
@@ -499,5 +574,5 @@ pub fn response_schema(operation: &str) -> Value {
         .as_array_mut()
         .unwrap()
         .extend([json!("schema_version"), json!("operation")]);
-    json!({"$schema":"https://json-schema.org/draft/2020-12/schema","$id":format!("https://kortex.local/schemas/1.0/{operation}-response.json"),"type":"object","required":["schema_version","request_id","repo_id","generation_id","index_status","partial","truncated","warnings","data","page","timing_ms"],"properties":{"schema_version":{"const":"1.0"},"request_id":string(),"repo_id":if operation=="list_repos"{nullable(string())}else{string()},"generation_id":if operation=="list_repos"{nullable(string())}else{string()},"index_status":{"enum":["fresh","stale","unavailable"]},"partial":{"type":"boolean"},"truncated":{"type":"boolean"},"warnings":array(json!({"type":"string"})),"data":data,"page":object(json!({"next_cursor":nullable(string())}),&["next_cursor"]),"timing_ms":{"type":"integer","minimum":0}},"$defs":{"symbol":symbol,"edge":edge,"span":span,"reach":reach,"location":location,"provenance":provenance,"route":route,"change":change,"traversal":object(json!({"items":array(reference("reach")),"edges":array(reference("edge")),"truncated":{"type":"boolean"},"ambiguous_relationships":{"type":"integer"},"unresolved_relationships":{"type":"integer"}}),&["items","edges","truncated","ambiguous_relationships","unresolved_relationships"])}})
+    json!({"$schema":"https://json-schema.org/draft/2020-12/schema","$id":format!("https://kortex.local/schemas/1.0/{operation}-response.json"),"type":"object","required":["schema_version","request_id","repo_id","generation_id","index_status","partial","truncated","warnings","data","page","timing_ms"],"properties":{"schema_version":{"const":"1.0"},"request_id":string(),"repo_id":if operation=="list_repos"{nullable(string())}else{string()},"generation_id":if operation=="list_repos"{nullable(string())}else{string()},"index_status":{"enum":["fresh","stale","unavailable"]},"partial":{"type":"boolean"},"truncated":{"type":"boolean"},"warnings":array(json!({"type":"string"})),"data":data,"page":object(json!({"next_cursor":nullable(string())}),&["next_cursor"]),"timing_ms":{"type":"integer","minimum":0}},"$defs":{"symbol":symbol,"edge":edge,"span":span,"reach":reach,"location":location,"provenance":provenance,"route":route,"change":change,"community":community,"community_member":community_member,"flow":flow,"flow_step":flow_step,"traversal":object(json!({"items":array(reference("reach")),"edges":array(reference("edge")),"truncated":{"type":"boolean"},"ambiguous_relationships":{"type":"integer"},"unresolved_relationships":{"type":"integer"}}),&["items","edges","truncated","ambiguous_relationships","unresolved_relationships"])}})
 }

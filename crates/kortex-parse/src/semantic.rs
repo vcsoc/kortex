@@ -143,7 +143,7 @@ fn add_symbol(
         .filter(|s| s.qualified_name == qualified && s.kind == kind)
         .count()
         .to_string();
-    let symbol_id = id(&[
+    let symbol_id = kortex_core::short_id(&[
         &repo,
         &file.language,
         &file.path,

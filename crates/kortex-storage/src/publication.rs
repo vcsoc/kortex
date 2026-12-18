@@ -223,7 +223,18 @@ impl Store {
                         file.language,
                         file.content_hash,
                         file.size_bytes as i64,
-                        serde_json::to_string(file)?
+                        // The complete facts live in the snapshot parts; this column keeps only a
+                        // summary, which is what readers of the table ever needed (a full copy of
+                        // every file's facts was 14% of a large index).
+                        serde_json::json!({
+                            "path": file.path,
+                            "language": file.language,
+                            "symbols": file.symbols.len(),
+                            "references": file.references.len(),
+                            "imports": file.imports.len(),
+                            "diagnostics": file.diagnostics,
+                        })
+                        .to_string()
                     ])
                     .map_err(db_error)?;
                 for s in &file.symbols {
@@ -269,7 +280,7 @@ impl Store {
         {
             let mut edges = tx.prepare("INSERT INTO edges(id,generation_id,repo_id,source_id,target_id,kind,resolution,confidence,data_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)").map_err(db_error)?;
             for e in ordered_edges {
-                let raw = serde_json::to_string(e)?;
+                let raw = crate::edge_codec::residual_json(e)?;
                 edges
                     .execute(params![
                         e.id,

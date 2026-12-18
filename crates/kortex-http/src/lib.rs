@@ -139,7 +139,7 @@ impl Config {
     }
 }
 fn valid_id(id: &str) -> bool {
-    id.len() == 64
+    matches!(id.len(), 32 | 64)
         && id
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -604,13 +604,14 @@ async fn dispatch_inner(state: &App, request: &mut Request, id: &str) -> Result<
             2,
         ));
     }
-    if matches!(operation, "query" | "routes" | "files" | "docs" | "drift")
-        && args.get("cursor").is_some_and(|v| {
-            !v.is_null()
-                && v.as_str()
-                    .is_none_or(|s| !s.starts_with("kx1.") || s.len() > 512)
-        })
-    {
+    if matches!(
+        operation,
+        "query" | "routes" | "files" | "docs" | "drift" | "communities" | "flows"
+    ) && args.get("cursor").is_some_and(|v| {
+        !v.is_null()
+            && v.as_str()
+                .is_none_or(|s| !s.starts_with("kx1.") || s.len() > 512)
+    }) {
         return Err(Error::new(
             "INVALID_CURSOR",
             "expected shared generation-pinned cursor",
@@ -721,6 +722,13 @@ async fn parse_arguments(request: &mut Request, operation: &str) -> Result<Value
                     "invalid integer",
                     2
                 ))?),
+                Some("number") => json!(
+                    value
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|n| n.is_finite())
+                        .ok_or_else(|| Error::new("INVALID_INPUT", "invalid number", 2))?
+                ),
                 Some("boolean") => json!(value.parse::<bool>().map_err(|_| Error::new(
                     "INVALID_INPUT",
                     "invalid boolean",

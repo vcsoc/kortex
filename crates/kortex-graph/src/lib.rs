@@ -138,6 +138,18 @@ impl AdjacencyIndex {
         node: &str,
         direction: Direction,
     ) -> Vec<(&'a str, &'a Edge)> {
+        self.neighbours_at(snapshot, node, direction)
+            .into_iter()
+            .map(|(_, next, e)| (next, e))
+            .collect()
+    }
+    /// Like `neighbours`, with each edge's position in `snapshot.edges`.
+    fn neighbours_at<'a>(
+        &self,
+        snapshot: &'a Snapshot,
+        node: &str,
+        direction: Direction,
+    ) -> Vec<(u32, &'a str, &'a Edge)> {
         let mut found: Vec<(u32, u8, &'a str, &'a Edge)> = vec![];
         if direction != Direction::Upstream
             && let Some(list) = self.out.get(node)
@@ -160,7 +172,10 @@ impl AdjacencyIndex {
         if direction == Direction::Both {
             found.sort_by_key(|f| (f.0, f.1));
         }
-        found.into_iter().map(|(_, _, next, e)| (next, e)).collect()
+        found
+            .into_iter()
+            .map(|(i, _, next, e)| (i, next, e))
+            .collect()
     }
 }
 fn adjacency_index(
@@ -196,7 +211,12 @@ fn adjacency_index(
             }
             let at = position as u32;
             if matches!(e.resolution.as_str(), "unresolved" | "dynamic") {
-                *index.unresolved.entry(e.source_id.clone()).or_default() += 1;
+                match index.unresolved.get_mut(e.source_id.as_str()) {
+                    Some(n) => *n += 1,
+                    None => {
+                        index.unresolved.insert(e.source_id.clone(), 1);
+                    }
+                }
             }
             if e.resolution == "ambiguous" {
                 index
@@ -216,8 +236,18 @@ fn adjacency_index(
             let Some(target) = e.target_id.as_deref() else {
                 continue;
             };
-            index.out.entry(e.source_id.clone()).or_default().push(at);
-            index.inn.entry(target.to_owned()).or_default().push(at);
+            match index.out.get_mut(e.source_id.as_str()) {
+                Some(list) => list.push(at),
+                None => {
+                    index.out.insert(e.source_id.clone(), vec![at]);
+                }
+            }
+            match index.inn.get_mut(target) {
+                Some(list) => list.push(at),
+                None => {
+                    index.inn.insert(target.to_owned(), vec![at]);
+                }
+            }
         }
         kortex_core::trace("graph index", built);
         Ok(index)
@@ -303,6 +333,124 @@ fn traverse_selected(
         ambiguous_relationships: ambiguous,
         unresolved_relationships: unresolved,
     })
+}
+/// What a path search found, and whether the search ran out of budget before it could say there is none.
+pub struct PathSearch {
+    pub path: Option<Vec<Edge>>,
+    /// True when the search stopped at its limit of visited symbols: "no path" then only means "none
+    /// within the symbols examined".
+    pub truncated: bool,
+    pub visited: usize,
+    pub ambiguous_relationships: usize,
+    pub unresolved_relationships: usize,
+}
+/// The shortest chain of resolved dependency edges from `from` to `to` of at most `max_depth` hops,
+/// found by searching forwards from `from` and backwards from `to` at the same time, always growing
+/// the smaller side. A plain forward search from a well-connected function exhausts a node budget long
+/// before it reaches a distant target; meeting in the middle examines a small fraction of the graph.
+pub fn find_path_with_control(
+    snapshot: &Snapshot,
+    from: &str,
+    to: &str,
+    max_depth: usize,
+    max_visited: usize,
+    control: &RequestControl,
+) -> Result<PathSearch> {
+    control.check()?;
+    if from == to {
+        return Ok(PathSearch {
+            path: Some(vec![]),
+            truncated: false,
+            visited: 1,
+            ambiguous_relationships: 0,
+            unresolved_relationships: 0,
+        });
+    }
+    let index = adjacency_index(snapshot, None, false, control)?;
+    // For every reached symbol: the symbol before it (on its side) and the edge between them.
+    let mut forward: HashMap<String, Option<(String, u32)>> =
+        HashMap::from([(from.to_owned(), None)]);
+    let mut backward: HashMap<String, Option<(String, u32)>> =
+        HashMap::from([(to.to_owned(), None)]);
+    let mut front_f = vec![from.to_owned()];
+    let mut front_b = vec![to.to_owned()];
+    let (mut depth_f, mut depth_b) = (0usize, 0usize);
+    let mut meet: Option<String> = None;
+    let mut truncated = false;
+    'search: while !front_f.is_empty() && !front_b.is_empty() && depth_f + depth_b < max_depth {
+        control.check()?;
+        let grow_forward = front_f.len() <= front_b.len();
+        let (front, seen, other, direction) = if grow_forward {
+            (&mut front_f, &mut forward, &backward, Direction::Downstream)
+        } else {
+            (&mut front_b, &mut backward, &forward, Direction::Upstream)
+        };
+        let mut next_front = vec![];
+        for (n, node) in front.iter().enumerate() {
+            if n % 256 == 0 {
+                control.check()?;
+            }
+            for (position, next, _edge) in index.neighbours_at(snapshot, node, direction) {
+                if seen.contains_key(next) {
+                    continue;
+                }
+                if seen.len() + other.len() >= max_visited {
+                    truncated = true;
+                    break 'search;
+                }
+                seen.insert(next.to_owned(), Some((node.clone(), position)));
+                if other.contains_key(next) {
+                    meet = Some(next.to_owned());
+                    break 'search;
+                }
+                next_front.push(next.to_owned());
+            }
+        }
+        *front = next_front;
+        if grow_forward {
+            depth_f += 1;
+        } else {
+            depth_b += 1;
+        }
+    }
+    let visited = forward.len() + backward.len();
+    let mut path = None;
+    if let Some(middle) = meet {
+        let mut edges: Vec<Edge> = vec![];
+        let mut at = middle.clone();
+        while let Some(Some((before, position))) = forward.get(&at) {
+            edges.push(snapshot.edges[*position as usize].clone());
+            at = before.clone();
+        }
+        edges.reverse();
+        let mut at = middle;
+        while let Some(Some((after, position))) = backward.get(&at) {
+            edges.push(snapshot.edges[*position as usize].clone());
+            at = after.clone();
+        }
+        path = Some(edges);
+    }
+    let seen_all = forward.keys().chain(backward.keys());
+    let unresolved: usize = seen_all
+        .clone()
+        .map(|n| index.unresolved.get(n).copied().unwrap_or(0) as usize)
+        .sum();
+    let mut ambiguous_edges: BTreeSet<u32> = BTreeSet::new();
+    for node in seen_all {
+        if let Some(list) = index.ambiguous.get(node) {
+            ambiguous_edges.extend(list.iter().copied());
+        }
+    }
+    Ok(PathSearch {
+        path,
+        truncated: truncated || (depth_f + depth_b >= max_depth && meet_none(&front_f, &front_b)),
+        visited,
+        ambiguous_relationships: ambiguous_edges.len(),
+        unresolved_relationships: unresolved,
+    })
+}
+fn meet_none(front_f: &[String], front_b: &[String]) -> bool {
+    !front_f.is_empty() && !front_b.is_empty()
 }
 pub fn shortest_path(
     snapshot: &Snapshot,

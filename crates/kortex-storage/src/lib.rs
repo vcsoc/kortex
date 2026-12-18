@@ -1,4 +1,5 @@
 //! SQLite generation store. Commit publishes all graph/FTS records atomically.
+mod edge_codec;
 /// Explicit scratch-only API. Not used by default Store, CLI or indexer.
 pub mod experimental;
 pub mod graphview;
@@ -174,7 +175,18 @@ impl Store {
     pub fn writer_lock(&self) -> Result<WriterLock> {
         acquire_writer(&self.directory)
     }
+    /// The whole committed snapshot, including the function-local bindings an incremental index
+    /// needs to resolve exactly like a full one.
     pub fn load(&self) -> Result<Snapshot> {
+        self.load_with(true)
+    }
+    /// The committed graph for answering questions: declarations and relationships, without the
+    /// function-local bindings (about a third of the stored facts on a large repository), which
+    /// makes a command start measurably faster.
+    pub fn load_graph(&self) -> Result<Snapshot> {
+        self.load_with(false)
+    }
+    fn load_with(&self, with_locals: bool) -> Result<Snapshot> {
         let raw:Option<(String,String)>=self.conn.query_row("SELECT g.id,g.snapshot FROM index_state s JOIN generations g ON g.id=s.active_generation_id WHERE g.status='committed'",[],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?;
         let corrupt = |e: serde_json::Error| Error::new("CORRUPT_INDEX", e.to_string(), 6);
         match raw {
@@ -200,7 +212,7 @@ impl Store {
                     stored.push(row.get(1).map_err(db_error)?);
                 }
                 if stored.first().is_some_and(|c| c.starts_with(PART_MAGIC)) {
-                    return snapshot_from_parts(&stored);
+                    return snapshot_from_parts(&stored, with_locals);
                 }
                 // Compressed chunks are independent, so they are inflated side by side.
                 let bytes = if stored
@@ -270,7 +282,14 @@ impl Store {
     }
     /// Full SQLite integrity check, foreign keys, row counts and FTS identities (`doctor`).
     pub fn integrity(&self) -> Result<String> {
-        self.check_integrity(true)
+        let verdict = self.check_integrity(true)?;
+        // A full check that passed also settles the quick one for as long as the file is untouched.
+        if verdict == "ok"
+            && let Some(stamp) = self.integrity_stamp()
+        {
+            let _ = write_private(&self.directory.join("integrity.ok"), &stamp);
+        }
+        Ok(verdict)
     }
     /// Bounded-cost check for routine status on multi-gigabyte indexes: SQLite
     /// `quick_check`, a single active state and active-generation row counts. Foreign-key
@@ -289,6 +308,13 @@ impl Store {
                 .is_ok_and(|saved| saved.trim() == stamp)
         {
             return Ok(Some("ok".into()));
+        }
+        // Scanning every page of a multi-gigabyte index takes longer than a status call should:
+        // leave it to `doctor`, which remembers a pass, rather than spend seconds on every call.
+        let big =
+            std::fs::metadata(self.directory.join("index.db")).is_ok_and(|m| m.len() > 1 << 30);
+        if big {
+            return Ok(None);
         }
         let result = self.quick_integrity_within_uncached(budget);
         if let (Ok(Some(verdict)), Some(stamp)) = (&result, &stamp)
@@ -572,6 +598,15 @@ pub(crate) fn snapshot_parts(snapshot: &Snapshot) -> Result<Vec<Vec<u8>>> {
         "diagnostics": snapshot.diagnostics,
     });
     let mut parts = vec![deflate(b'H', &serde_json::to_vec(&header)?)?];
+    let local_entries: Vec<(&String, &Vec<(usize, kortex_core::Symbol)>)> =
+        snapshot.locals.iter().collect();
+    parts.extend(parallel_map(
+        local_entries.len().div_ceil(FILES_PER_PART),
+        |i| {
+            let range = i * FILES_PER_PART..((i + 1) * FILES_PER_PART).min(local_entries.len());
+            deflate(b'L', &serde_json::to_vec(&local_entries[range])?)
+        },
+    )?);
     parts.extend(parallel_map(file_parts, |i| {
         let range = i * FILES_PER_PART..((i + 1) * FILES_PER_PART).min(snapshot.files.len());
         deflate(b'F', &serde_json::to_vec(&snapshot.files[range])?)
@@ -583,18 +618,22 @@ pub(crate) fn snapshot_parts(snapshot: &Snapshot) -> Result<Vec<Vec<u8>>> {
     Ok(parts)
 }
 /// Rebuild a snapshot from its parts, decompressing and parsing them in parallel.
-fn snapshot_from_parts(stored: &[Vec<u8>]) -> Result<Snapshot> {
+fn snapshot_from_parts(stored: &[Vec<u8>], with_locals: bool) -> Result<Snapshot> {
     use std::io::Read;
     enum Part {
         Header(Box<serde_json::Value>),
         Files(Vec<kortex_core::ParsedFile>),
         Edges(Vec<kortex_core::Edge>),
+        Locals(Vec<(String, Vec<(usize, kortex_core::Symbol)>)>),
     }
     let corrupt = |m: String| Error::new("CORRUPT_INDEX", m, 6);
     let parts = parallel_map(stored.len(), |i| {
         let chunk = &stored[i];
         if chunk.len() < 5 || &chunk[..4] != PART_MAGIC {
             return Err(corrupt("snapshot part has no header".into()));
+        }
+        if chunk[4] == b'L' && !with_locals {
+            return Ok(Part::Locals(Vec::new()));
         }
         let mut json = Vec::new();
         flate2::read::DeflateDecoder::new(&chunk[5..])
@@ -605,6 +644,7 @@ fn snapshot_from_parts(stored: &[Vec<u8>]) -> Result<Snapshot> {
             b'H' => Part::Header(Box::new(serde_json::from_slice(&json).map_err(bad)?)),
             b'F' => Part::Files(serde_json::from_slice(&json).map_err(bad)?),
             b'E' => Part::Edges(serde_json::from_slice(&json).map_err(bad)?),
+            b'L' => Part::Locals(serde_json::from_slice(&json).map_err(bad)?),
             _ => return Err(corrupt("unknown snapshot part".into())),
         })
     })?;
@@ -627,6 +667,7 @@ fn snapshot_from_parts(stored: &[Vec<u8>]) -> Result<Snapshot> {
             }
             Part::Files(mut f) => snapshot.files.append(&mut f),
             Part::Edges(mut e) => snapshot.edges.append(&mut e),
+            Part::Locals(l) => snapshot.locals.extend(l),
         }
     }
     if !have_header {

@@ -14,7 +14,7 @@ use tokio::{
     sync::{Semaphore, watch},
 };
 
-const OPERATIONS: [&str; 12] = [
+const OPERATIONS: [&str; 14] = [
     "list_repos",
     "query",
     "context",
@@ -27,6 +27,8 @@ const OPERATIONS: [&str; 12] = [
     "check",
     "docs",
     "drift",
+    "communities",
+    "flows",
 ];
 #[derive(Clone)]
 pub struct Server {
@@ -100,6 +102,12 @@ fn tool(operation: &str) -> Tool {
         "graph" => "Export bounded bidirectional graph neighborhood with evidence.",
         "routes" => {
             "Discover framework-evidenced routes, handlers, consumers, tests and bounded processes."
+        }
+        "communities" => {
+            "Cluster symbols into communities by resolved calls, references and imports: size, cohesion, top symbols and files, neighbouring communities. Pass `community` (id or name) for its members. Paginated."
+        }
+        "flows" => {
+            "Execution flows from entry points (routes, main, exported functions nothing calls) along resolved calls: ordered steps with edge resolution/confidence, files and communities crossed. Bounded by depth, max_steps; unresolved calls are counted, never followed. Paginated."
         }
         "docs" => {
             "Show which documents and requirements describe a symbol, or inventory indexed documents (sections, requirements, resolved/unresolved references)."
@@ -452,7 +460,7 @@ fn execute_bounded(
         let count = value["data"]["items"].as_array().map_or(0, Vec::len);
         if matches!(
             operation,
-            "query" | "routes" | "list_repos" | "docs" | "drift"
+            "query" | "routes" | "list_repos" | "docs" | "drift" | "communities" | "flows"
         ) && count > 1
         {
             args["limit"] = json!(count / 2);

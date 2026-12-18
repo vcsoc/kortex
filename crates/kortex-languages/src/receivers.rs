@@ -291,9 +291,14 @@ pub(super) fn typed_ts<'a>(
     r: &Reference,
     go_module: Option<&str>,
 ) -> Option<Typed<'a>> {
-    if !matches!(file.language.as_str(), "typescript" | "javascript") || r.kind != "CALLS" {
+    if !matches!(
+        file.language.as_str(),
+        "typescript" | "javascript" | "python"
+    ) || r.kind != "CALLS"
+    {
         return None;
     }
+    let python = file.language == "python";
     let q = r.qualifier.as_deref()?;
     if !q
         .chars()
@@ -344,7 +349,7 @@ pub(super) fn typed_ts<'a>(
             }
         }
         return (!out.is_empty()).then_some(Typed::Methods(out));
-    } else if q == "this" {
+    } else if q == "this" || (python && matches!(q, "self" | "cls")) {
         // A method of the enclosing class (arrow functions keep the lexical `this`).
         let class = scopes.iter().find(|s| s.kind == "class")?;
         let (mut out, mut seen) = (vec![], vec![]);
@@ -368,7 +373,16 @@ pub(super) fn typed_ts<'a>(
     } else {
         return None;
     };
-    match ts_base_type(&declared) {
+    let base = if python {
+        // Python annotations were reduced to one class name when the facts were extracted.
+        match declared.rsplit_once('.') {
+            Some((q, n)) => TypeBase::Named(Some(q.to_owned()), n.to_owned()),
+            None => TypeBase::Named(None, declared.clone()),
+        }
+    } else {
+        ts_base_type(&declared)
+    };
+    match base {
         TypeBase::Unknown => None,
         TypeBase::Builtin(name) => Some(Typed::External(format!("builtin type {name}"))),
         TypeBase::Named(qualifier, name) => {

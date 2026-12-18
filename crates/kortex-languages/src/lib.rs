@@ -1,5 +1,5 @@
 //! Conservative lexical/import resolution. Never link unrelated same-name declarations.
-use kortex_core::{Edge, Import, ParsedFile, Reference, Snapshot, Symbol, id};
+use kortex_core::{Edge, Import, ParsedFile, Reference, Snapshot, Symbol};
 use std::{
     collections::BTreeSet,
     path::{Component, Path, PathBuf},
@@ -65,30 +65,44 @@ fn resolve_impl(
             continue;
         }
         for (index, import) in file.imports.iter().enumerate() {
-            for target in module_files(snapshot, file, &import.module, go_module) {
-                if let Some(s) = target.symbols.iter().find(|s| s.kind == "file") {
-                    edges.push(
-                        budget.edge(
-                            snapshot,
-                            file.symbols
-                                .iter()
-                                .find(|s| s.kind == "file")
-                                .map(|s| s.symbol_id.as_str())
-                                .unwrap_or(""),
-                            Some(&s.symbol_id),
-                            "IMPORTS",
-                            file.import_spans.get(index).cloned().unwrap_or_else(|| {
+            let mut imported_modules: Vec<(String, String)> =
+                vec![(import.module.clone(), format!("import {}", import.module))];
+            // `from package import module` imports the submodule too, not just the package.
+            if file.language == "python" && !import.imported.is_empty() && import.imported != "*" {
+                let sub = if import.module.ends_with('.') {
+                    format!("{}{}", import.module, import.imported)
+                } else {
+                    format!("{}.{}", import.module, import.imported)
+                };
+                let evidence = format!("import {sub}");
+                imported_modules.push((sub, evidence));
+            }
+            for (module, evidence) in &imported_modules {
+                for target in module_files(snapshot, file, module, go_module) {
+                    if let Some(s) = target.symbols.iter().find(|s| s.kind == "file") {
+                        edges.push(
+                            budget.edge(
+                                snapshot,
                                 file.symbols
                                     .iter()
                                     .find(|s| s.kind == "file")
-                                    .map(|s| s.span.clone())
-                                    .unwrap_or_default()
-                            }),
-                            "exact",
-                            &[],
-                            &format!("import {}", import.module),
-                        )?,
-                    );
+                                    .map(|s| s.symbol_id.as_str())
+                                    .unwrap_or(""),
+                                Some(&s.symbol_id),
+                                "IMPORTS",
+                                file.import_spans.get(index).cloned().unwrap_or_else(|| {
+                                    file.symbols
+                                        .iter()
+                                        .find(|s| s.kind == "file")
+                                        .map(|s| s.span.clone())
+                                        .unwrap_or_default()
+                                }),
+                                "exact",
+                                &[],
+                                evidence,
+                            )?,
+                        );
+                    }
                 }
             }
         }
@@ -180,6 +194,7 @@ fn resolve_impl(
                 .as_ref()
                 .is_some_and(|(_, dynamic)| *dynamic);
             let typed = receivers::typed_ts(snapshot, file, reference, go_module);
+            let receiver_typed = matches!(&typed, Some(receivers::Typed::Methods(_)));
             if let Some(receivers::Typed::Methods(methods)) = &typed {
                 candidates = methods.clone();
             } else if extended::supports(&file.language) {
@@ -460,6 +475,8 @@ fn resolve_impl(
                         " (global/nonlocal binding unsupported)".to_owned()
                     } else if generic_type {
                         " (generic type parameter; concrete type unknown)".to_owned()
+                    } else if shadowed && receiver_typed {
+                        " (receiver type known from its annotation or constructor)".to_owned()
                     } else if shadowed {
                         " (local binding or assignment; receiver/callable type unknown)".to_owned()
                     } else {
@@ -872,7 +889,7 @@ fn edge(
     evidence: &str,
 ) -> Edge {
     Edge {
-        id: id(&[
+        id: kortex_core::short_id(&[
             &snapshot.repo_id,
             source,
             target.unwrap_or(""),

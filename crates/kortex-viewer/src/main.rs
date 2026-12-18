@@ -58,23 +58,19 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Save a PNG screenshot of the graph into the user's Downloads folder and return the path. The
-/// name must be a plain `kortex-....png` file name; an existing file is never overwritten.
-#[tauri::command]
-fn save_png(name: String, data: String) -> std::result::Result<String, String> {
+/// Save a file the user asked for into their Downloads folder and return the path. The name must
+/// be a plain `kortex-....<ext>` file name; an existing file is never overwritten.
+fn save_download(name: &str, ext: &str, bytes: &[u8]) -> std::result::Result<String, String> {
+    let suffix = format!(".{ext}");
     let valid = name.len() <= 200
-        && name.ends_with(".png")
+        && name.starts_with("kortex-")
+        && name.ends_with(&suffix)
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-        && !name.starts_with('.')
         && !name.contains("..");
     if !valid {
-        return Err("invalid screenshot file name".into());
-    }
-    let bytes = decode_base64(&data).ok_or_else(|| String::from("invalid image data"))?;
-    if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || bytes.len() > 64 * 1024 * 1024 {
-        return Err("not a PNG image".into());
+        return Err(format!("invalid {ext} file name"));
     }
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -82,12 +78,12 @@ fn save_png(name: String, data: String) -> std::result::Result<String, String> {
         .ok_or_else(|| String::from("cannot find the home folder"))?;
     let downloads = home.join("Downloads");
     let dir = if downloads.is_dir() { downloads } else { home };
-    let stem = name.trim_end_matches(".png").to_owned();
+    let stem = name.trim_end_matches(suffix.as_str()).to_owned();
     for n in 0..1000 {
         let file = if n == 0 {
-            format!("{stem}.png")
+            format!("{stem}{suffix}")
         } else {
-            format!("{stem}-{n}.png")
+            format!("{stem}-{n}{suffix}")
         };
         let path = dir.join(&file);
         match std::fs::OpenOptions::new()
@@ -97,14 +93,53 @@ fn save_png(name: String, data: String) -> std::result::Result<String, String> {
         {
             Ok(mut f) => {
                 use std::io::Write;
-                f.write_all(&bytes).map_err(|e| e.to_string())?;
+                f.write_all(bytes).map_err(|e| e.to_string())?;
                 return Ok(path.display().to_string());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.to_string()),
         }
     }
-    Err("too many screenshots with this name".into())
+    Err(format!(
+        "too many files with this name in {}",
+        dir.display()
+    ))
+}
+
+/// Save a PNG screenshot of the graph into the user's Downloads folder and return the path.
+#[tauri::command]
+fn save_png(name: String, data: String) -> std::result::Result<String, String> {
+    if !name.starts_with("kortex-") {
+        return Err("invalid screenshot file name".into());
+    }
+    let bytes = decode_base64(&data).ok_or_else(|| String::from("invalid image data"))?;
+    if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || bytes.len() > 64 * 1024 * 1024 {
+        return Err("not a PNG image".into());
+    }
+    save_download(&name, "png", &bytes)
+}
+
+/// Save a PDF export of the current view into Downloads and return the path.
+#[tauri::command]
+fn save_pdf(name: String, data: String) -> std::result::Result<String, String> {
+    let bytes = decode_base64(&data).ok_or_else(|| String::from("invalid PDF data"))?;
+    if !bytes.starts_with(b"%PDF-") || bytes.len() > 128 * 1024 * 1024 {
+        return Err("not a PDF document".into());
+    }
+    save_download(&name, "pdf", &bytes)
+}
+
+/// Save the Markdown project report into Downloads and return the path.
+#[tauri::command]
+fn save_report(name: String, data: String) -> std::result::Result<String, String> {
+    let bytes = decode_base64(&data).ok_or_else(|| String::from("invalid report data"))?;
+    if !bytes.starts_with(b"# ")
+        || bytes.len() > 64 * 1024 * 1024
+        || std::str::from_utf8(&bytes).is_err()
+    {
+        return Err("not a Markdown report".into());
+    }
+    save_download(&name, "md", &bytes)
 }
 
 /// The page owns the project name; it shows up in the native title bar.
@@ -236,7 +271,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![projects, api, timing, show_window, set_title, set_zoom, save_png])
+        .invoke_handler(tauri::generate_handler![projects, api, timing, show_window, set_title, set_zoom, save_png, save_pdf, save_report])
         .run(tauri::generate_context!())
         .expect("Kortex desktop startup failed");
 }
@@ -262,5 +297,14 @@ mod tests {
             save_png("kortex-x.png".into(), "SGVsbG8=".into()).is_err(),
             "not a PNG"
         );
+    }
+    #[test]
+    fn pdf_and_report_saves_validate_name_and_content() {
+        // "JVBERi0=" is "%PDF-" in base64; "IyA=" is "# ".
+        assert!(save_pdf("../kortex-x.pdf".into(), "JVBERi0=".into()).is_err());
+        assert!(save_pdf("x.pdf".into(), "JVBERi0=".into()).is_err());
+        assert!(save_pdf("kortex-x.pdf".into(), "SGVsbG8=".into()).is_err());
+        assert!(save_report("kortex-x.md".into(), "SGVsbG8=".into()).is_err());
+        assert!(save_report("kortex-x.txt".into(), "IyA=".into()).is_err());
     }
 }

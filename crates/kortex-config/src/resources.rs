@@ -28,7 +28,7 @@ impl Default for ResourceLimits {
             max_parsed_bytes: 2 * 1024 * 1024 * 1024,
             max_edges: 8_000_000,
             max_candidate_memberships: 8_000_000,
-            max_edge_bytes: 2 * 1024 * 1024 * 1024,
+            max_edge_bytes: 4 * 1024 * 1024 * 1024,
             max_file_ast_nodes: 250_000,
             max_file_ast_depth: 192,
         }

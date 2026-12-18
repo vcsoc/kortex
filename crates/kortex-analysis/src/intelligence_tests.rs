@@ -3,6 +3,8 @@ use std::fs;
 use tempfile::TempDir;
 #[path = "intelligence_extra_tests.rs"]
 mod extra;
+#[path = "flows_tests.rs"]
+mod flows;
 #[path = "inventory_tests.rs"]
 mod inventory;
 #[path = "request_control_tests.rs"]

@@ -106,6 +106,24 @@ fn every_command_succeeds_and_prints_a_readable_table() {
             &["routes"],
             &["METHOD", "PATH", "/login", "/users", "fastapi"],
         ),
+        (
+            &["flows"],
+            &[
+                "Execution flows",
+                "POST /login",
+                "STEPS",
+                "require_auth",
+                "exact",
+            ],
+        ),
+        (
+            &["flows", "--entry", "list_users"],
+            &["Execution flows", "list_users", "load_users"],
+        ),
+        (
+            &["communities", "--min-size", "1"],
+            &["Communities", "SYMBOLS", "COHESION", "TOP SYMBOLS"],
+        ),
         (&["docs"], &["DOCUMENT", "docs/README.md", "SECTIONS"]),
         (&["docs", "require_auth"], &["RELATIONSHIP", "DOCUMENTS"]),
         (&["drift"], &["SEVERITY", "broken_link", "LOCATION"]),
@@ -166,6 +184,8 @@ fn json_mode_stays_machine_readable_for_every_command() {
         &["context", "require_auth"],
         &["impact", "require_auth"],
         &["routes"],
+        &["flows"],
+        &["communities", "--min-size", "1"],
         &["docs"],
         &["drift"],
         &["graph", "login"],

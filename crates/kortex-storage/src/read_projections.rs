@@ -482,7 +482,10 @@ impl ReadSession<'_> {
                 .map(|f| FileDiagnosticPresence {
                     id: kortex_core::id(&[&snapshot.repo_id, &f.path]),
                     path: f.path.clone(),
-                    has_parser_diagnostics: !f.diagnostics.is_empty(),
+                    has_parser_diagnostics: f
+                        .diagnostics
+                        .iter()
+                        .any(|d| kortex_core::diagnostic_loses_data(d)),
                 })
                 .collect();
             rows.sort_by(|a, b| (&a.path, &a.id).cmp(&(&b.path, &b.id)));
@@ -544,21 +547,26 @@ impl ReadSession<'_> {
                 .collect::<Vec<_>>()
         } else {
             let sql = if incoming {
-                "SELECT p.ordinal,e.data_json FROM edges e JOIN read_edge_order p ON p.id=e.id AND p.generation_id=e.generation_id WHERE e.generation_id=?1 AND e.target_id=?2 AND (?3 IS NULL OR p.ordinal>?3) ORDER BY p.ordinal LIMIT ?4"
+                "SELECT p.ordinal,e.id,e.repo_id,e.source_id,e.target_id,e.kind,e.resolution,e.confidence,e.data_json FROM edges e JOIN read_edge_order p ON p.id=e.id AND p.generation_id=e.generation_id WHERE e.generation_id=?1 AND e.target_id=?2 AND (?3 IS NULL OR p.ordinal>?3) ORDER BY p.ordinal LIMIT ?4"
             } else {
-                "SELECT p.ordinal,e.data_json FROM edges e JOIN read_edge_order p ON p.id=e.id AND p.generation_id=e.generation_id WHERE e.generation_id=?1 AND e.source_id=?2 AND (?3 IS NULL OR p.ordinal>?3) ORDER BY p.ordinal LIMIT ?4"
+                "SELECT p.ordinal,e.id,e.repo_id,e.source_id,e.target_id,e.kind,e.resolution,e.confidence,e.data_json FROM edges e JOIN read_edge_order p ON p.id=e.id AND p.generation_id=e.generation_id WHERE e.generation_id=?1 AND e.source_id=?2 AND (?3 IS NULL OR p.ordinal>?3) ORDER BY p.ordinal LIMIT ?4"
             };
             let mut stmt = self.store.conn.prepare(sql).map_err(corrupt)?;
             stmt.query_map(
                 params![self.metadata.generation_id, id, cursor, bound + 1],
-                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        crate::edge_codec::edge_from_row(r, 1)?.0,
+                    ))
+                },
             )
             .map_err(corrupt)?
             .map(|r| {
-                let (ordinal, raw) = r.map_err(corrupt)?;
+                let (ordinal, edge) = r.map_err(corrupt)?;
                 Ok(OrderedEdge {
                     ordinal: unsigned(ordinal)?,
-                    edge: serde_json::from_str(&raw).map_err(corrupt)?,
+                    edge,
                 })
             })
             .collect::<Result<Vec<_>>>()?
@@ -624,7 +632,9 @@ CREATE TABLE IF NOT EXISTS read_file_order(generation_id TEXT NOT NULL,id TEXT N
                 .execute(params![
                     s.generation_id,
                     kortex_core::id(&[&s.repo_id, &file.path]),
-                    !file.diagnostics.is_empty()
+                    file.diagnostics
+                        .iter()
+                        .any(|d| kortex_core::diagnostic_loses_data(d))
                 ])
                 .map_err(db_error)?;
         }

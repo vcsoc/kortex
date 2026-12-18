@@ -5,6 +5,8 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import path from "node:path";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url)), repo = path.resolve(here, "../../..");
 const { chromium } = await import(process.env.PLAYWRIGHT_CORE || path.join(repo, "web/node_modules/playwright-core/index.mjs"));
@@ -263,7 +265,7 @@ try {
   }
   check("clicking a result always shows and selects its node in the graph", allShown, ids.length + " results");
   lastInfo = await page.evaluate(() => { const d = document.querySelector("#results .result.sel .rdetail"); return d ? {path: d.querySelector(".pathbox span")?.textContent, copy: !!d.querySelector(".pathbox .copy"), text: d.textContent} : null; });
-  check("the selected result expands with path, copy button, type, size, modified and connection counts", !!lastInfo && lastInfo.copy && /Type/.test(lastInfo.text) && /Size/.test(lastInfo.text) && /Modified/.test(lastInfo.text) && /Outgoing/.test(lastInfo.text) && /Incoming/.test(lastInfo.text), JSON.stringify(lastInfo && lastInfo.path));
+  check("the selected result expands with path, copy button, type, size, modified and connection counts", !!lastInfo && lastInfo.copy && /Type/.test(lastInfo.text) && /[Ss]ize/.test(lastInfo.text) && /Modified/.test(lastInfo.text) && /Outgoing/.test(lastInfo.text) && /Incoming/.test(lastInfo.text), JSON.stringify(lastInfo && lastInfo.path));
   check("the result list stays on screen (tab is not switched away)", await page.evaluate(() => !document.getElementById("explore").classList.contains("hidden")));
   await page.fill("#q", ""); await page.waitForTimeout(1500);
   const cleared = await page.evaluate(() => ({m: matches.size, n: [...nodes.values()].filter(x => !x.ghost).length, sel, rows: document.querySelectorAll("#results .result").length}));
@@ -308,6 +310,20 @@ try {
   }
   check("right-click opens a radial menu for folders, files and symbols", ["d", "f", "s"].every(t => kinds[t] && kinds[t].shown && kinds[t].labels.length >= 5), JSON.stringify(kinds));
   check("radial menu options depend on the item", kinds.d && kinds.f && kinds.s && kinds.d.labels.includes("Open folder") && kinds.f.labels.includes("Show symbols") && kinds.s.labels.includes("Copy name") && !kinds.d.labels.includes("Copy name"));
+  // Menu: export and report entries, the Markdown report API and the PDF generator.
+  await page.click("#menuBtn");
+  const items = await page.$$eval("#menu button", bs => bs.map(b => ({t: b.textContent, tip: b.dataset.tip || ""})));
+  check("menu offers Export to PDF and Create report with tooltips", ["Export to PDF", "Create report"].every(n => items.some(i => i.t.startsWith(n) && i.tip.length > 20)), JSON.stringify(items.map(i => i.t)));
+  await page.hover("#menu button:has-text(\"Export to PDF\")"); await page.waitForTimeout(700); await page.screenshot({path: "/tmp/menu.png", clip: {x: 0, y: 0, width: 700, height: 420}});
+  await page.keyboard.press("Escape");
+  const rep = await page.evaluate(async () => { const t = performance.now(); const r = await api("/api/report"); return {md: r.markdown, ms: Math.round(performance.now() - t)}; });
+  check("/api/report returns a Markdown report", rep.md.startsWith("# ") && rep.md.includes("## Overview") && /```mermaid\nflowchart/.test(rep.md) && ["## Architecture graph", "## Areas", "## Entry points and routes", "## Most connected / highest-risk symbols", "## External dependencies", "## Documentation", "## Tests", "## Index details"].every(h => rep.md.includes(h)), `${rep.md.length} bytes in ${rep.ms} ms`);
+  const pdf = await page.evaluate(async () => { await select([...nodes.keys()].find(k => !nodes.get(k).ghost)); const b = await buildViewPdf(); let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); });
+  const buf = Buffer.from(pdf, "base64"), txt = buf.toString("latin1");
+  const sx = /startxref\n(\d+)\n%%EOF\n$/.exec(txt), xo = sx ? +sx[1] : -1, xm = /^xref\n0 (\d+)\n/.exec(txt.slice(xo));
+  let xrefOk = !!xm; if (xm) { const rows = txt.slice(xo + xm[0].length).split("\n").slice(1, +xm[1]); xrefOk = rows.length === +xm[1] - 1 && rows.every((r, i) => r.length === 19 && txt.slice(+r.slice(0, 10), +r.slice(0, 10) + String(i + 1).length + 6) === `${i + 1} 0 obj`); }
+  check("PDF export is a valid PDF with a consistent xref", txt.startsWith("%PDF-") && txt.trimEnd().endsWith("%%EOF") && xrefOk && /\/Filter \/DCTDecode/.test(txt), `${buf.length} bytes`);
+  require("node:fs").writeFileSync("/tmp/kortex-view.pdf", buf);
   // Tutorial: every step highlights its target, and ending restores the real view.
   const before = await page.evaluate(() => JSON.stringify({n: nodes.size, name: META.name, m: mode3d, e: [...enabled].sort()}));
   await page.click("#menuBtn"); await page.click("#menu >> text=Tutorial"); await page.waitForSelector("#tour:not(.hidden)");

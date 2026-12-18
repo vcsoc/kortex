@@ -16,6 +16,8 @@ fn shared_control_preserves_normal_contracts_and_parent_cancellation_for_every_o
         ("trace", json!({"from":"caller","to":"target"})),
         ("graph", json!({"symbol":"target"})),
         ("routes", json!({})),
+        ("communities", json!({"min_size":1})),
+        ("flows", json!({"min_steps":1})),
         (
             "check",
             json!({"rules":[{"id":"same","kind":"forbid_dependency","from":{"path":"a.py"},"to":{"path":"a.py"}}]}),

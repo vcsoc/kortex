@@ -1173,24 +1173,31 @@ window.addEventListener("blur", () => setRelPop(false));
 { const l = setLayerPop, g = setLegend; setLayerPop = open => { if (open) setRelPop(false); return l(open); }; setLegend = open => { if (open) setRelPop(false); return g(open); }; }
 
 // ---- screenshot of the graph as drawn right now ----
-const shotName = () => {
-  const p = new Date(), z = n => String(n).padStart(2, "0");
-  const project = String((META && META.name) || projectTitle || "project").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "project";
-  return "kortex-" + project + "-" + z(p.getFullYear() % 100) + z(p.getMonth() + 1) + z(p.getDate()) + "-" + z(p.getHours()) + z(p.getMinutes()) + ".png";
-};
-async function takeScreenshot() {
+const projectSlug = () => String((META && META.name) || projectTitle || "project").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "project";
+const fileStamp = () => { const p = new Date(), z = n => String(n).padStart(2, "0"); return z(p.getFullYear() % 100) + z(p.getMonth() + 1) + z(p.getDate()) + "-" + z(p.getHours()) + z(p.getMinutes()); };
+const shotName = () => "kortex-" + projectSlug() + "-" + fileStamp() + ".png";
+// Copy exactly what is on the canvas right now onto an opaque background.
+function snapshotCanvas() {
   paint(); // draw the current state synchronously, then copy exactly what is on the canvas
   const out = document.createElement("canvas"); out.width = cv.width; out.height = cv.height;
   const g = out.getContext("2d"); g.fillStyle = getComputedStyle($("stage")).backgroundColor && getComputedStyle($("stage")).backgroundColor !== "rgba(0, 0, 0, 0)" ? getComputedStyle($("stage")).backgroundColor : "#0f1218";
   g.fillRect(0, 0, out.width, out.height); g.drawImage(cv, 0, 0);
-  const blob = await new Promise(res => out.toBlob(res, "image/png")); if (!blob) { flash("Could not create the screenshot"); return; }
-  const name = shotName();
+  return out;
+}
+// Hand a finished file to the user: the desktop app saves it into Downloads, a browser downloads it.
+async function deliverFile(name, bytes, mime, command, what) {
   if (TAURI) {
-    const bytes = new Uint8Array(await blob.arrayBuffer()); let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    try { const path = await TAURI("save_png", {name, data: btoa(bin)}); flash("Screenshot saved: " + path); } catch (e) { flash("Could not save the screenshot: " + (e.message || e)); }
+    let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    try { const path = await TAURI(command, {name, data: btoa(bin)}); flash(what + " saved: " + path); return path; } catch (e) { flash("Could not save the " + what.toLowerCase() + ": " + (e.message || e)); }
   } else {
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); flash("Screenshot: " + name);
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], {type: mime})); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); flash(what + ": " + name);
+    return name;
   }
+}
+async function takeScreenshot() {
+  const out = snapshotCanvas();
+  const blob = await new Promise(res => out.toBlob(res, "image/png")); if (!blob) { flash("Could not create the screenshot"); return; }
+  await deliverFile(shotName(), new Uint8Array(await blob.arrayBuffer()), "image/png", "save_png", "Screenshot");
 }
 $("shotBtn").onclick = takeScreenshot;
 
@@ -1219,3 +1226,143 @@ function tipify(root) {
   }
 }
 tipify();
+
+// ---- export the current view as a PDF, and a Markdown report of the whole project ----
+// A small self-contained PDF 1.4 writer: built-in Helvetica (WinAnsi), a JPEG of the canvas (DCTDecode), no libraries.
+const PDF_WIN = {"\u20ac": 128, "\u2026": 133, "\u2018": 145, "\u2019": 146, "\u201c": 147, "\u201d": 148, "\u2022": 149, "\u2013": 150, "\u2014": 151, "\u2192": null};
+function pdfBytes(str) { // text -> WinAnsi byte codes; anything we cannot show becomes '?'
+  const out = [];
+  for (const ch of String(str)) {
+    const c = ch.codePointAt(0);
+    if (ch === "\u2192") { out.push(45, 62); continue; }
+    if (ch in PDF_WIN) { out.push(PDF_WIN[ch]); continue; }
+    if (c < 32 || c === 127) out.push(32); else if (c < 127 || (c >= 160 && c <= 255)) out.push(c); else out.push(63);
+  }
+  return out;
+}
+function pdfText(str) { let s = "("; for (const b of pdfBytes(str)) s += b === 40 || b === 41 || b === 92 ? "\\" + String.fromCharCode(b) : b < 32 || b > 126 ? "\\" + b.toString(8).padStart(3, "0") : String.fromCharCode(b); return s + ")"; }
+function pdfWidth(str, size, bold) { // approximate Helvetica advance widths, good enough for wrapping
+  let w = 0; for (const ch of String(str)) w += /[ijl.,:;'|!\u2019()\[\] ftI]/.test(ch) ? 0.28 : /[mwMW@]/.test(ch) ? 0.82 : /[A-Z0-9#%&$]/.test(ch) ? 0.64 : 0.52;
+  return w * size * (bold ? 1.06 : 1);
+}
+function pdfWrap(str, size, width, bold) {
+  const lines = []; let cur = "";
+  for (let word of String(str).split(/\s+/).filter(Boolean)) {
+    while (pdfWidth(word, size, bold) > width) { // a single long token (a path): break it
+      let k = word.length; while (k > 1 && pdfWidth(word.slice(0, k), size, bold) > width) k--;
+      if (cur) { lines.push(cur); cur = ""; } lines.push(word.slice(0, k)); word = word.slice(k);
+    }
+    const t = cur ? cur + " " + word : word;
+    if (pdfWidth(t, size, bold) > width && cur) { lines.push(cur); cur = word; } else cur = t;
+  }
+  if (cur) lines.push(cur); return lines.length ? lines : [""];
+}
+const hexRgb = h => { const m = /^#?([0-9a-f]{6})$/i.exec(h || ""); const v = m ? parseInt(m[1], 16) : 0x8a94a8; return [(v >> 16 & 255) / 255, (v >> 8 & 255) / 255, (v & 255) / 255]; };
+class PdfDoc {
+  constructor(title) { this.title = title; this.pages = []; this.W = 595; this.H = 842; this.M = 40; this.jpeg = null; this.addPage(); }
+  addPage() { this.cur = {ops: [], img: false}; this.pages.push(this.cur); this.y = this.H - this.M; }
+  need(h) { if (this.y - h < this.M + 14) this.addPage(); }
+  text(x, y, s, size, bold, rgb) { const c = rgb || [0.1, 0.12, 0.16]; this.cur.ops.push(`BT ${c.map(v => v.toFixed(3)).join(" ")} rg /F${bold ? 2 : 1} ${size} Tf ${x.toFixed(2)} ${y.toFixed(2)} Td ${pdfText(s)} Tj ET`); }
+  rect(x, y, w, h, rgb) { this.cur.ops.push(`${rgb.map(v => v.toFixed(3)).join(" ")} rg ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`); }
+  line(s, size, bold, rgb, indent) { // one text line at the cursor, with page breaks
+    const lh = size * 1.35; this.need(lh); this.y -= lh; this.text(this.M + (indent || 0), this.y + size * 0.28, s, size, bold, rgb);
+  }
+  para(s, size, bold, rgb, indent) { for (const l of pdfWrap(s, size, this.W - 2 * this.M - (indent || 0), bold)) this.line(l, size, bold, rgb, indent); }
+  heading(s) { this.need(40); this.y -= 8; this.line(s, 13, true, [0.12, 0.25, 0.55]); this.rect(this.M, this.y - 2, this.W - 2 * this.M, 0.6, [0.75, 0.78, 0.84]); this.y -= 4; }
+  image(jpeg, x, y, w, h) { this.jpeg = jpeg; this.cur.img = true; this.cur.ops.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm /Im0 Do Q`); }
+  finish() {
+    const parts = [], offsets = []; let len = 0;
+    const put = s => { const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 255; parts.push(b); len += b.length; };
+    const putRaw = b => { parts.push(b); len += b.length; };
+    const first = this.jpeg ? 6 : 5, n = first - 1 + this.pages.length * 2, kids = this.pages.map((_, i) => `${first + i * 2} 0 R`).join(" ");
+    const obj = (id, body) => { offsets[id] = len; put(`${id} 0 obj\n${body}\nendobj\n`); };
+    put("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n");
+    obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    obj(2, `<< /Type /Pages /Kids [${kids}] /Count ${this.pages.length} >>`);
+    obj(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+    obj(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+    if (this.jpeg) {
+      offsets[5] = len; put(`5 0 obj\n<< /Type /XObject /Subtype /Image /Width ${this.jpeg.w} /Height ${this.jpeg.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${this.jpeg.bytes.length} >>\nstream\n`);
+      putRaw(this.jpeg.bytes); put("\nendstream\nendobj\n");
+    }
+    this.pages.forEach((pg, i) => {
+      const id = first + i * 2, ops = pg.ops.join("\n") + `\nBT 0.5 0.5 0.55 rg /F1 8 Tf ${this.M} 24 Td ${pdfText("Kortex - " + this.title + " - page " + (i + 1) + " of " + this.pages.length)} Tj ET`;
+      obj(id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${this.W} ${this.H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${pg.img ? " /XObject << /Im0 5 0 R >>" : ""} >> /Contents ${id + 1} 0 R >>`);
+      obj(id + 1, `<< /Length ${ops.length} >>\nstream\n${ops}\nendstream`);
+    });
+    const info = n + 1; obj(info, `<< /Title ${pdfText(this.title)} /Producer (Kortex) /Creator (Kortex graph explorer) >>`);
+    const xref = len; put(`xref\n0 ${info + 1}\n0000000000 65535 f \n`);
+    for (let i = 1; i <= info; i++) put(String(offsets[i]).padStart(10, "0") + " 00000 n \n");
+    put(`trailer\n<< /Size ${info + 1} /Root 1 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+    const out = new Uint8Array(len); let at = 0; for (const b of parts) { out.set(b, at); at += b.length; } return out;
+  }
+}
+const nodeName = d => d.t === "s" ? (d.qn || d.name) : (d.path || d.name);
+const nodeType = d => d.t === "d" ? "Folder" : d.t === "f" ? "File" : d.t === "x" ? "External" : ((KIND_STYLE[d.kind] && KIND_STYLE[d.kind].n) || d.kind || "Symbol");
+// What the current view shows: the visible nodes and the relationships between them (named, not ids).
+function viewContents() {
+  const live = [...nodes.entries()].filter(([, n]) => !n.ghost && !n.wait && !hiddenNode(n));
+  const ids = new Set(live.map(([id]) => id)), rels = [];
+  for (const e of edges) {
+    if (!ids.has(e.a) || !ids.has(e.b)) continue; const ks = enabledKinds(e); if (!ks.length) continue;
+    rels.push({a: e.a, b: e.b, from: nodeName(nodes.get(e.a).d), to: nodeName(nodes.get(e.b).d), kinds: ks.map(k => [META.edge_kinds[k[0]], k[1]]), n: ks.reduce((t, k) => t + k[1], 0)});
+  }
+  rels.sort((x, y) => y.n - x.n);
+  return {nodes: live.map(([id, n]) => ({id, d: n.d, name: nodeName(n.d), type: nodeType(n.d)})).sort((x, y) => x.name.localeCompare(y.name)), rels};
+}
+async function buildViewPdf() {
+  const out = snapshotCanvas(), url = out.toDataURL("image/jpeg", 0.9), bin = atob(url.slice(url.indexOf(",") + 1)), jb = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) jb[i] = bin.charCodeAt(i);
+  const name = (META && META.name) || projectTitle || "project", now = new Date(), v = viewContents(), doc = new PdfDoc("Kortex view of " + name);
+  const grey = [0.4, 0.43, 0.5], W = doc.W - 2 * doc.M;
+  doc.line("KORTEX CODE INTELLIGENCE", 9, true, [0.3, 0.45, 0.8]);
+  doc.line(name, 24, true); doc.y -= 2;
+  doc.line("View export, " + now.toISOString().slice(0, 10) + " " + now.toTimeString().slice(0, 5) + (META && META.generation ? ", index generation " + String(META.generation).slice(0, 12) : ""), 10, false, grey);
+  doc.line((mode3d ? "3D" : "2D") + " view: " + v.nodes.length + " nodes and " + v.rels.length + " relationships shown" + (META ? ". Whole project: " + META.files + " files, " + META.symbols + " symbols, " + META.relationships + " relationships." : "."), 10, false, grey);
+  doc.y -= 8;
+  const ih = Math.min(W * out.height / out.width, 400), iw = ih * out.width / out.height; doc.need(ih);
+  doc.rect(doc.M, doc.y - ih, iw, ih, [0.06, 0.07, 0.09]); doc.image({bytes: jb, w: out.width, h: out.height}, doc.M, doc.y - ih, iw, ih); doc.y -= ih + 6;
+  // legend: node types present in the view and the relationship kinds drawn
+  doc.heading("Legend");
+  const types = new Map(); for (const n of v.nodes) { const d = n.d; const col = d.t === "d" ? "#ff9f6a" : d.t === "f" ? "#4f8cff" : d.t === "x" ? "#8a94a8" : (KIND_STYLE[d.kind] ? KIND_STYLE[d.kind].c : "#8a94a8"); const t = types.get(n.type) || {c: col, n: 0}; t.n++; types.set(n.type, t); }
+  const rk = new Map(); for (const r of v.rels) for (const [k, c] of r.kinds) rk.set(k, (rk.get(k) || 0) + c);
+  const swatch = (rgb, label) => { doc.need(14); doc.rect(doc.M + 2, doc.y - 12, 8, 8, rgb); doc.line(label, 9.5, false, undefined, 16); };
+  doc.line("Nodes", 10, true);
+  for (const [t, o] of [...types].sort((a, b) => b[1].n - a[1].n)) swatch(hexRgb(o.c), t + " (" + o.n + ")");
+  doc.line("Relationships (line colour)", 10, true);
+  for (const [k, c] of [...rk].sort((a, b) => b[1] - a[1])) swatch(hexRgb(EDGE_COL[k] || "#8a94a8"), k + " (" + c + ")");
+  if (!rk.size) doc.line("No relationships are shown in this view.", 9.5, false, grey, 16);
+  const sd = sel && nodes.has(sel) ? nodes.get(sel).d : null;
+  if (sd) {
+    doc.heading("Selected item");
+    doc.para(nodeName(sd), 11, true); doc.line("Type: " + nodeType(sd), 10);
+    if (sd.path) doc.para("Path: " + sd.path + (sd.t === "s" && sd.line ? ":" + sd.line : ""), 10, false, undefined, 0);
+    if (sd.lang) doc.line("Language: " + sd.lang, 10);
+    const counts = []; if (sd.files !== undefined) counts.push(sd.files + " files"); if (sd.symbols !== undefined) counts.push(sd.symbols + " symbols"); if (sd.deg !== undefined) counts.push(sd.deg + " relationships");
+    if (counts.length) doc.line("Counts: " + counts.join(", "), 10);
+    if (sd.sig) doc.para("Signature: " + sd.sig, 9.5, false, grey);
+    const conn = v.rels.filter(r => r.a === sel || r.b === sel);
+    doc.line("Connections in this view: " + conn.length, 10, true);
+    for (const r of conn.slice(0, 60)) doc.para((r.a === sel ? "-> " + r.to : "<- " + r.from) + "   [" + r.kinds.map(k => k[0] + " x" + k[1]).join(", ") + "]", 9.5, false, undefined, 10);
+    if (conn.length > 60) doc.line("... and " + (conn.length - 60) + " more", 9.5, false, grey, 10);
+  }
+  doc.heading("Visible nodes (" + v.nodes.length + ")");
+  for (const n of v.nodes.slice(0, 800)) doc.para(n.type + ": " + n.name, 9, false, undefined, 6);
+  if (v.nodes.length > 800) doc.line("... and " + (v.nodes.length - 800) + " more", 9, false, grey, 6);
+  doc.heading("Visible relationships (" + v.rels.length + ")");
+  for (const r of v.rels.slice(0, 1000)) doc.para(r.from + "  ->  " + r.to + "   [" + r.kinds.map(k => k[0] + " x" + k[1]).join(", ") + "]", 9, false, undefined, 6);
+  if (v.rels.length > 1000) doc.line("... and " + (v.rels.length - 1000) + " more", 9, false, grey, 6);
+  if (!v.rels.length) doc.line("None. Turn relationship kinds on in the relationships menu to see them.", 9, false, grey, 6);
+  return doc.finish();
+}
+async function exportPdf() {
+  flash("Creating the PDF...");
+  try { await deliverFile("kortex-" + projectSlug() + "-" + fileStamp() + ".pdf", await buildViewPdf(), "application/pdf", "save_pdf", "PDF"); } catch (e) { flash("Could not create the PDF: " + (e.message || e)); }
+}
+async function createReport() {
+  flash("Creating the report (reads the whole index summary)...");
+  try {
+    const r = await api("/api/report"), bytes = new TextEncoder().encode(r.markdown);
+    await deliverFile("kortex-" + projectSlug() + "-report-" + fileStamp() + ".md", bytes, "text/markdown", "save_report", "Report");
+  } catch (e) { flash("Could not create the report: " + (e.message || e)); }
+}

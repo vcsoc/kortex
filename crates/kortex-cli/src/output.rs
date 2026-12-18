@@ -378,7 +378,7 @@ fn header(value: &Value, title: &str, theme: &Theme) -> String {
         ))
     );
     if index == "stale" {
-        out.push_str(&format!("  {}\n", theme.yellow("The files changed since this index was built; run `kortex index` for current results.")));
+        out.push_str(&format!("  {}\n", theme.yellow("Source files, git HEAD or settings changed since this index was built, so answers describe the last indexed state. `kortex index` refreshes it (only changed files are re-parsed).")));
     }
     out
 }
@@ -452,6 +452,8 @@ pub(crate) fn render(value: &Value, names: &Names, theme: &Theme) -> Option<Stri
         "changes" => out.push_str(&changes_view(value, names, theme)),
         "graph" => out.push_str(&graph_view(value, names, theme)),
         "routes" => out.push_str(&routes_view(value, theme)),
+        "communities" => out.push_str(&communities_view(value, theme)),
+        "flows" => out.push_str(&flows_view(value, theme)),
         "docs" => out.push_str(&docs_view(value, theme)),
         "drift" => out.push_str(&drift_view(value, theme)),
         "check" => out.push_str(&check_view(value, names, theme)),
@@ -499,6 +501,48 @@ fn query_view(value: &Value, theme: &Theme) -> String {
     let data = &value["data"];
     let mut out = header(value, "query", theme);
     let items = data["items"].as_array().cloned().unwrap_or_default();
+    let best = data["layers"]["best"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if !best.is_empty() {
+        out.push_str(&section(
+            "Best matches (words and meaning combined)",
+            Some(best.len()),
+            theme,
+        ));
+        let mut t = Table::new(&["#", "KIND", "SYMBOL", "LOCATION", "FOUND BY"])
+            .path(3)
+            .right(0);
+        for (i, item) in best.iter().enumerate() {
+            let location = match item["line"].as_i64() {
+                Some(line) => format!("{}:{line}", text(&item["path"])),
+                None => text(&item["path"]).to_owned(),
+            };
+            let name = if item["qualified_name"].is_string() {
+                text(&item["qualified_name"])
+            } else {
+                text(&item["name"])
+            };
+            let found_by = item["found_by"]
+                .as_array()
+                .map(|f| {
+                    f.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" + ")
+                })
+                .unwrap_or_default();
+            t.row([
+                (i + 1).to_string(),
+                text(&item["kind"]).to_owned(),
+                name.to_owned(),
+                location,
+                found_by,
+            ]);
+        }
+        out.push_str(&t.render(theme, 2));
+    }
     out.push_str(&section(
         "Matches by name and path",
         Some(items.len()),
@@ -903,6 +947,72 @@ fn impact_view(value: &Value, names: &Names, theme: &Theme) -> String {
         }
         out.push_str(&capped(&t, dependents.len(), theme));
     }
+    if let Some(others) = data["other_repositories"].as_array() {
+        out.push_str(&section(
+            "Other projects (matched by name only)",
+            Some(others.len()),
+            theme,
+        ));
+        let mut t = Table::new(&["PROJECT", "RESULT", "RISK", "FILES", "DIRECT", "DEFINED IN"])
+            .right(3)
+            .right(4);
+        for o in others {
+            if o["found"] == true {
+                t.row([
+                    text(&o["project"]).to_owned(),
+                    "found".into(),
+                    text(&o["risk"]).to_owned(),
+                    num(&o["files"]["total"]),
+                    num(&o["files"]["direct"]),
+                    format!(
+                        "{}:{}",
+                        text(&o["target"]["file_path"]),
+                        num(&o["target"]["line"])
+                    ),
+                ]);
+            } else {
+                t.row([
+                    text(&o["project"]).to_owned(),
+                    format!("{}: {}", text(&o["error"]), text(&o["message"])),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                ]);
+            }
+        }
+        out.push_str(&t.render(theme, 2));
+        for o in others.iter().filter(|o| o["found"] == true) {
+            let files = o["affected_files"].as_array().cloned().unwrap_or_default();
+            if files.is_empty() {
+                continue;
+            }
+            out.push_str(&format!(
+                "\n  {}\n",
+                theme.bold(&format!(
+                    "Files in {} that depend on it",
+                    text(&o["project"])
+                ))
+            ));
+            let mut t = Table::new(&["FILE", "DIRECT", "TOTAL", "TEST"])
+                .path(0)
+                .right(1)
+                .right(2);
+            for f in files.iter().take(ROW_CAP) {
+                t.row([
+                    text(&f["path"]).to_owned(),
+                    num(&f["direct"]),
+                    num(&f["total"]),
+                    if f["is_test"] == true {
+                        "yes".into()
+                    } else {
+                        String::new()
+                    },
+                ]);
+            }
+            out.push_str(&t.render(theme, 2));
+        }
+    }
     let symbols = count(&data["symbols"]);
     if symbols > 0 {
         out.push_str(&section("Affected symbols", Some(symbols), theme));
@@ -1127,17 +1237,21 @@ fn routes_view(value: &Value, theme: &Theme) -> String {
     if items.is_empty() {
         out.push_str(&format!(
             "  {}\n",
-            theme.dim("none found (supported: FastAPI, Flask, Express with literal paths)")
+            theme.dim("none found (supported: FastAPI, Flask, Express, NestJS with literal paths)")
         ));
     } else {
-        let mut t = Table::new(&["METHOD", "PATH", "FRAMEWORK", "LOCATION", "TESTS"])
-            .path(3)
-            .right(4);
+        let mut t = Table::new(&["METHOD", "PATH", "FRAMEWORK", "BASIS", "LOCATION", "TESTS"])
+            .path(4)
+            .right(5);
         for r in &items {
             t.row([
                 text(&r["http_method"]).to_owned(),
                 text(&r["path"]).to_owned(),
                 text(&r["framework"]).to_owned(),
+                match (text(&r["resolution"]), &r["mounted"]) {
+                    (_, Value::Bool(false)) => "unmounted".to_owned(),
+                    (basis, _) => basis.to_owned(),
+                },
                 format!(
                     "{}:{}",
                     text(&r["location"]["path"]),
@@ -1148,6 +1262,18 @@ fn routes_view(value: &Value, theme: &Theme) -> String {
         }
         out.push_str(&t.render(theme, 2));
     }
+    let guessed = items
+        .iter()
+        .filter(|r| r["resolution"] != "exact" || r["mounted"] == false)
+        .count();
+    if guessed > 0 {
+        out.push_str(&format!(
+            "  {}\n",
+            theme.dim(&format!(
+                "{guessed} routes are inferred (router mounts resolved by name, or no mount found); see --json notes."
+            ))
+        ));
+    }
     let diag = count(&data["diagnostics"]);
     if diag > 0 {
         out.push_str(&format!(
@@ -1155,6 +1281,255 @@ fn routes_view(value: &Value, theme: &Theme) -> String {
             theme.dim(&format!(
                 "{diag} registrations were not statically established (see --json diagnostics)."
             ))
+        ));
+    }
+    out
+}
+
+fn first_names(list: &Value, n: usize) -> String {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .take(n)
+        .map(|s| text(&s["name"]))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn communities_view(value: &Value, theme: &Theme) -> String {
+    let data = &value["data"];
+    let items = data["items"].as_array().cloned().unwrap_or_default();
+    let summary = &data["summary"];
+    let detail = data["mode"] == "detail";
+    let title = if detail {
+        format!("communities · {}", text(&data["community"]["name"]))
+    } else {
+        "communities".to_owned()
+    };
+    let mut out = header(value, &title, theme);
+    out.push('\n');
+    out.push_str(&facts(
+        &[
+            (
+                "Communities",
+                format!(
+                    "{} found, {} of at least {} symbols listed",
+                    num(&summary["communities_total"]),
+                    num(&summary["communities_listed"]),
+                    num(&summary["min_size"])
+                ),
+            ),
+            (
+                "Clustered",
+                format!(
+                    "{} of {} graph nodes (modularity {})",
+                    num(&summary["symbols_clustered"]),
+                    num(&summary["symbols_in_graph"]),
+                    summary["modularity"]
+                        .as_f64()
+                        .map_or(String::new(), |m| format!("{m:.2}"))
+                ),
+            ),
+        ],
+        theme,
+    ));
+    if detail {
+        let c = &data["community"];
+        out.push_str(&facts(
+            &[
+                (
+                    "Community",
+                    format!(
+                        "{}  {}",
+                        text(&c["name"]),
+                        theme.dim(text(&c["community_id"]))
+                    ),
+                ),
+                (
+                    "Shape",
+                    format!(
+                        "{} symbols in {} files, cohesion {:.2}",
+                        num(&c["size"]),
+                        num(&c["file_count"]),
+                        c["cohesion"].as_f64().unwrap_or(0.0)
+                    ),
+                ),
+                ("Most connected", first_names(&c["top_symbols"], 6)),
+            ],
+            theme,
+        ));
+        let near = c["neighbours"].as_array().cloned().unwrap_or_default();
+        if !near.is_empty() {
+            out.push_str(&section("Linked communities", Some(near.len()), theme));
+            let mut t = Table::new(&["COMMUNITY", "SYMBOLS", "LINK WEIGHT"])
+                .right(1)
+                .right(2);
+            for n in &near {
+                t.row([
+                    text(&n["community_id"]).to_owned(),
+                    num(&n["size"]),
+                    format!("{:.1}", n["link_weight"].as_f64().unwrap_or(0.0)),
+                ]);
+            }
+            out.push_str(&t.render(theme, 2));
+        }
+        out.push_str(&section(
+            "Members",
+            Some(num_usize(&data["total_members"])),
+            theme,
+        ));
+        let mut t = Table::new(&["SYMBOL", "KIND", "LOCATION"]).path(2);
+        for m in &items {
+            t.row([
+                text(&m["name"]).to_owned(),
+                text(&m["kind"]).to_owned(),
+                format!("{}:{}", text(&m["file_path"]), num(&m["line"])),
+            ]);
+        }
+        out.push_str(&capped(&t, num_usize(&data["total_members"]), theme));
+        return out;
+    }
+    out.push_str(&section("Communities", Some(items.len()), theme));
+    if items.is_empty() {
+        out.push_str(&format!(
+            "  {}\n",
+            theme.dim("none (lower --min-size, or the index has too few resolved relationships)")
+        ));
+        return out;
+    }
+    let mut t = Table::new(&["ID", "NAME", "SYMBOLS", "FILES", "COHESION", "TOP SYMBOLS"])
+        .right(2)
+        .right(3)
+        .right(4);
+    for c in &items {
+        t.row([
+            text(&c["community_id"]).to_owned(),
+            text(&c["name"]).to_owned(),
+            num(&c["size"]),
+            num(&c["file_count"]),
+            format!("{:.2}", c["cohesion"].as_f64().unwrap_or(0.0)),
+            first_names(&c["top_symbols"], 3),
+        ]);
+    }
+    out.push_str(&t.render(theme, 2));
+    out.push_str(&format!(
+        "  {}\n",
+        theme.dim("Members of one community: kortex communities <ID>.")
+    ));
+    out
+}
+
+fn num_usize(v: &Value) -> usize {
+    v.as_u64().unwrap_or(0) as usize
+}
+
+fn flows_view(value: &Value, theme: &Theme) -> String {
+    let data = &value["data"];
+    let items = data["items"].as_array().cloned().unwrap_or_default();
+    let summary = &data["summary"];
+    let mut out = header(value, "flows", theme);
+    out.push('\n');
+    out.push_str(&facts(
+        &[
+            (
+                "Flows",
+                format!(
+                    "{} from {} entry points (routes {}, main {}, exported {})",
+                    num(&summary["flows_total"]),
+                    num(&summary["entries_considered"]),
+                    num(&summary["by_entry_kind"]["route"]),
+                    num(&summary["by_entry_kind"]["main"]),
+                    num(&summary["by_entry_kind"]["exported"])
+                ),
+            ),
+            (
+                "Bounds",
+                format!(
+                    "depth {}, at most {} steps, at least {} steps",
+                    num(&summary["depth"]),
+                    num(&summary["max_steps"]),
+                    num(&summary["min_steps"])
+                ),
+            ),
+        ],
+        theme,
+    ));
+    out.push_str(&section("Execution flows", Some(items.len()), theme));
+    if items.is_empty() {
+        out.push_str(&format!(
+            "  {}\n",
+            theme.dim("none (lower --min-steps, raise --depth, or add --include-tests)")
+        ));
+        return out;
+    }
+    let mut t = Table::new(&["ENTRY", "KIND", "STEPS", "DEPTH", "FILES", "COMMUNITIES"])
+        .right(2)
+        .right(3)
+        .right(4)
+        .right(5);
+    for f in &items {
+        t.row([
+            text(&f["name"]).to_owned(),
+            text(&f["entry_kind"]).to_owned(),
+            format!(
+                "{}{}",
+                num(&f["step_count"]),
+                if f["truncated"] == true { "+" } else { "" }
+            ),
+            num(&f["depth"]),
+            num(&f["file_count"]),
+            num(&f["community_count"]),
+        ]);
+    }
+    out.push_str(&t.render(theme, 2));
+    if items.len() == 1 {
+        let f = &items[0];
+        out.push_str(&section("Steps", Some(count(&f["steps"])), theme));
+        let mut t = Table::new(&["DEPTH", "SYMBOL", "LOCATION", "VIA"])
+            .right(0)
+            .path(2);
+        for s in f["steps"].as_array().into_iter().flatten() {
+            t.row([
+                num(&s["depth"]),
+                format!(
+                    "{}{}",
+                    "  ".repeat(s["depth"].as_u64().unwrap_or(0).min(8) as usize),
+                    text(&s["name"])
+                ),
+                format!("{}:{}", text(&s["file_path"]), num(&s["line"])),
+                match s["resolution"].as_str() {
+                    Some(r) => format!("{r} ({:.2})", s["confidence"].as_f64().unwrap_or(0.0)),
+                    None => "entry".to_owned(),
+                },
+            ]);
+        }
+        out.push_str(&t.render(theme, 2));
+        let communities: Vec<&str> = f["communities"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| text(&c["name"]))
+            .collect();
+        if !communities.is_empty() {
+            out.push_str(&format!(
+                "  {} {}\n",
+                theme.dim("Crosses:"),
+                communities.join("; ")
+            ));
+        }
+        if f["partial"] == true {
+            out.push_str(&format!(
+                "  {}\n",
+                theme.dim(&format!(
+                    "{} calls from these steps are unresolved and not followed.",
+                    num(&f["unresolved_calls"])
+                ))
+            ));
+        }
+    } else {
+        out.push_str(&format!(
+            "  {}\n",
+            theme.dim("Steps of one flow: kortex flows --entry <symbol>. \"+\" marks a flow cut at its bounds.")
         ));
     }
     out
@@ -1388,6 +1763,42 @@ fn check_view(value: &Value, names: &Names, theme: &Theme) -> String {
             ]);
         }
         out.push_str(&capped(&t, violations.len(), theme));
+        // Import cycles: name every file in each cycle, since the table above shows only its ends.
+        let cycles: Vec<&Value> = violations
+            .iter()
+            .filter(|v| v["files"].is_array())
+            .collect();
+        if !cycles.is_empty() {
+            out.push_str(&section(
+                "Files in each import cycle",
+                Some(cycles.len()),
+                theme,
+            ));
+            let mut t = Table::new(&["#", "FILES", "SIZE"]).right(0).right(2);
+            for (i, v) in cycles.iter().enumerate().take(ROW_CAP) {
+                let files = v["files"]
+                    .as_array()
+                    .map(|f| {
+                        f.iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                let size = v["cycle_size"].as_u64().unwrap_or(0);
+                let more = if size as usize > v["files"].as_array().map_or(0, Vec::len) {
+                    ", ..."
+                } else {
+                    ""
+                };
+                t.row([
+                    (i + 1).to_string(),
+                    format!("{files}{more}"),
+                    size.to_string(),
+                ]);
+            }
+            out.push_str(&t.render(theme, 2));
+        }
     }
     let uncertain = data["uncertain"].as_array().cloned().unwrap_or_default();
     if !uncertain.is_empty() {

@@ -42,6 +42,24 @@ pub fn id(parts: &[&str]) -> String {
     }
     h.finalize().to_hex().to_string()
 }
+/// A 128-bit identifier (32 hex characters) for symbols, files and relationships. Half the length of
+/// [`id`], which matters because a large graph stores three of these in every one of millions of
+/// relationships. Repository and generation identifiers keep the full 256-bit [`id`].
+pub fn short_id(parts: &[&str]) -> String {
+    let mut full = id(parts);
+    full.truncate(32);
+    full
+}
+/// Whether a per-file diagnostic means information was lost. A call whose target is computed at
+/// run time ("dynamic callee unsupported") and a deliberately skipped build artefact are normal
+/// facts about the code, not gaps in the index, so they do not make an answer "partial".
+pub fn diagnostic_loses_data(diagnostic: &str) -> bool {
+    !(diagnostic.ends_with(": dynamic callee unsupported")
+        || diagnostic.contains(": SQL dialect syntax not fully read")
+        || diagnostic.contains("dynamic SQL are not evaluated")
+        || diagnostic.contains("sourced-file evaluation are not executed")
+        || diagnostic.starts_with("generated file not indexed"))
+}
 pub fn public_path(path: &Path) -> String {
     #[cfg(not(windows))]
     {
@@ -143,10 +161,136 @@ pub struct Snapshot {
     pub files: Vec<ParsedFile>,
     pub edges: Vec<Edge>,
     pub diagnostics: Vec<String>,
+    /// Function-local bindings (parameters and variables declared inside a function), by file path,
+    /// each with its position in the file's symbol list. They are needed to resolve calls and
+    /// references while indexing, but they are not part of the graph: the graph keeps declarations
+    /// and module-level variables only, which on a large repository is the difference between 330k
+    /// and 900k symbols. They are kept here so a later incremental index can restore them and get
+    /// exactly the same resolution as a full one.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub locals: std::collections::BTreeMap<String, Vec<(usize, Symbol)>>,
     /// Lookup tables derived from this snapshot on first use. Not part of the data: never
     /// serialised, copied or compared.
     #[serde(skip)]
     pub memo: Memo,
+}
+
+const FUNCTION_LIKE: &[&str] = &[
+    "function",
+    "method",
+    "constructor",
+    "lambda",
+    "closure",
+    "arrow_function",
+    "generator",
+];
+
+impl Snapshot {
+    /// Move function-local bindings (parameters, and variables declared inside a function) out of
+    /// the graph into [`Snapshot::locals`], and drop every relationship that touches one. Call this
+    /// after resolution. Returns how many bindings and relationships were removed.
+    pub fn split_locals(&mut self) -> (usize, usize) {
+        let mut local_ids = std::collections::HashSet::new();
+        // Each binding's enclosing symbol, to re-attach what a binding itself reaches out to.
+        let mut owners: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for file in &mut self.files {
+            let kinds: std::collections::HashMap<&str, &str> = file
+                .symbols
+                .iter()
+                .map(|s| (s.symbol_id.as_str(), s.kind.as_str()))
+                .collect();
+            let is_local = |s: &Symbol| {
+                s.kind == "variable"
+                    && (s.attributes["parameter"] == true
+                        || s.owner_id
+                            .as_deref()
+                            .and_then(|o| kinds.get(o))
+                            .is_some_and(|k| FUNCTION_LIKE.contains(k)))
+            };
+            let flags: Vec<bool> = file.symbols.iter().map(is_local).collect();
+            if !flags.iter().any(|f| *f) {
+                continue;
+            }
+            let mut kept = Vec::with_capacity(file.symbols.len());
+            let mut moved = Vec::new();
+            for (index, (symbol, local)) in std::mem::take(&mut file.symbols)
+                .into_iter()
+                .zip(flags)
+                .enumerate()
+            {
+                if local {
+                    local_ids.insert(symbol.symbol_id.clone());
+                    if let Some(owner) = &symbol.owner_id {
+                        owners.insert(symbol.symbol_id.clone(), owner.clone());
+                    }
+                    moved.push((index, symbol));
+                } else {
+                    kept.push(symbol);
+                }
+            }
+            file.symbols = kept;
+            self.locals.insert(file.path.clone(), moved);
+        }
+        let before = self.edges.len();
+        let owner_of = |id: &str| -> Option<String> {
+            let mut current = id.to_owned();
+            for _ in 0..64 {
+                let owner = owners.get(&current)?.clone();
+                if !local_ids.contains(&owner) {
+                    return Some(owner);
+                }
+                current = owner;
+            }
+            None
+        };
+        let mut kept = Vec::with_capacity(self.edges.len());
+        let mut seen = std::collections::HashSet::new();
+        for mut edge in std::mem::take(&mut self.edges) {
+            if edge
+                .target_id
+                .as_ref()
+                .is_some_and(|t| local_ids.contains(t))
+            {
+                continue; // a use of a local: not a relationship between declarations
+            }
+            if local_ids.contains(&edge.source_id) {
+                // What a local's initialiser calls or references is attributed to its function.
+                match owner_of(&edge.source_id) {
+                    Some(owner) => {
+                        edge.id = short_id(&[
+                            &edge.repo_id,
+                            &owner,
+                            edge.target_id.as_deref().unwrap_or(""),
+                            &edge.kind,
+                            &edge.source_span.start_byte.to_string(),
+                            &edge.evidence,
+                        ]);
+                        edge.source_id = owner;
+                    }
+                    None => continue,
+                }
+            }
+            if seen.insert(edge.id.clone()) {
+                kept.push(edge);
+            }
+        }
+        self.edges = kept;
+        (local_ids.len(), before.saturating_sub(self.edges.len()))
+    }
+
+    /// Put the bindings of every file back into its symbol list at their original positions, so
+    /// resolution sees exactly what it saw after parsing. The inverse of [`Snapshot::split_locals`].
+    pub fn restore_locals(&mut self) {
+        let mut locals = std::mem::take(&mut self.locals);
+        for file in &mut self.files {
+            if let Some(moved) = locals.remove(&file.path) {
+                for (index, symbol) in moved {
+                    file.symbols.insert(index.min(file.symbols.len()), symbol);
+                }
+            }
+        }
+    }
 }
 
 /// Derived, lazily built lookup tables for one loaded snapshot (symbol-id index, graph
@@ -270,7 +414,13 @@ pub fn trace(label: &str, started: std::time::Instant) {
         eprintln!("trace: {label}: {:.2}s", started.elapsed().as_secs_f64());
     }
 }
-pub const PARSER_VERSION: &str = "tree-sitter-0.25-kortex-12";
+/// Print a one-line note when `KORTEX_TRACE` is set.
+pub fn trace_note(note: &str) {
+    if std::env::var_os("KORTEX_TRACE").is_some() {
+        eprintln!("trace: {note}");
+    }
+}
+pub const PARSER_VERSION: &str = "tree-sitter-0.25-kortex-17";
 /// Diagnostic prefix for a discovered file excluded from the index by resource limits.
 /// Such files keep path and content hash (exact freshness) but carry no facts.
 pub const SKIPPED_DIAGNOSTIC: &str = "resource budget: file not indexed";

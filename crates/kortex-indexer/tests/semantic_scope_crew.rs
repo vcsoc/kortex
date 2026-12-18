@@ -12,9 +12,16 @@ fn undecided(resolution: &str) -> bool {
 fn graph(path: &str, source: &str) -> Snapshot {
     let d = tempfile::tempdir().unwrap();
     fs::write(d.path().join(path), source).unwrap();
-    index(d.path(), &Config::default(), &Options::default())
-        .unwrap()
-        .snapshot
+    index(
+        d.path(),
+        &Config::default(),
+        &Options {
+            keep_locals: true,
+            ..Options::default()
+        },
+    )
+    .unwrap()
+    .snapshot
 }
 fn named<'a>(s: &'a Snapshot, kind: &str, name: &str) -> Vec<&'a Edge> {
     s.files

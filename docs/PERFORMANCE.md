@@ -46,3 +46,20 @@ Each edge is stored about 2 KB over: ~315 bytes of columns, ~590 bytes of JSON t
 
 Every command except `query` and `status` loads the whole snapshot (about 3.3 s and a few GB of memory on this repo) and re-hashes the working tree to check freshness (1 to 3 s). That is the 4 to 6 s floor per command. Operations that traverse the graph used to rebuild a map of all 3.25M edges on every call (twice per route, per changed symbol); they now share one table per loaded snapshot, which is what made `routes` and `changes` time out. Set `KORTEX_TRACE=1` to print where the time goes.
 
+## Routes, communities and flows
+
+`routes` chooses candidate files from index facts (framework imports, `include_router`/`register_blueprint`/`require` references), reads and parses only those in parallel, composes router mounts, and renders consumers, tests and processes only for the requested page (the persisted TESTS edges are scanned once per snapshot, not once per route). `communities` and `flows` share one compact per-snapshot symbol graph (resolved edges in CSR form, about 1 s to build for a 500k-symbol, 3M-edge snapshot) and a deterministic Louvain clustering (about 0.2-0.4 s). Set `KORTEX_TRACE=1` to see each phase.
+
+## 0.1.9 measurements (same two repositories, same machine)
+
+| | before | now |
+|---|---|---|
+| Large monorepo: files indexed | 7,087 of 12,976 (tests 5%) | 12,825 source files (tests 100%) |
+| Large monorepo: symbols / relationships | 509k / 3.26M | 569k / 4.41M (more files; function-locals no longer stored) |
+| Large monorepo: index file | 10-12.7 GB | 8.3 GB (GitNexus 3.5 GB) |
+| Large monorepo: full index | 5-7.5 min | 8.3 min for 83% more content |
+| NestJS app: index file | 1,654 MB | 610 MB (GitNexus 461 MB) |
+| Large monorepo: `impact` | 6-10 s | about 4 s (GitNexus 0.5 s) |
+| Large monorepo: `status` | 15 s | 0.8 s |
+
+Still open and measured: every command loads the whole graph (about 2 s on the large repository, 0.2 s on the app), so a large repository costs about 4 s per call against 0.4 s; remaining index size is relationship rows, their indexes and the ordered-paging projection; `routes` renders every route's consumers and tests, so listing all 1,000+ routes takes about 20 s (a page of 20 takes under a second).

@@ -59,8 +59,12 @@ impl ReadService {
     /// One read-only Store pinned by metadata. Legacy metadata may truthfully decode
     /// the full Snapshot; metadata_source reports that fallback, never invented headers.
     pub fn open_at_root(root: &Path, config: Config) -> Result<Self> {
+        let opened = std::time::Instant::now();
         let (root, store) = super::open_store_at_root(root, &config)?;
+        kortex_core::trace("open store", opened);
+        let pinned = std::time::Instant::now();
         let session = store.read_session()?;
+        kortex_core::trace("pin generation", pinned);
         let metadata = session.metadata().clone();
         let source = session.metadata_source();
         if metadata.root != public_path(&root) {
@@ -126,7 +130,8 @@ impl ReadService {
         control.check()?;
         if self.eager.get().is_none() {
             let loaded = std::time::Instant::now();
-            let snapshot = self.with_store(|store| store.read_session()?.load())?;
+            execution::prefetch_freshness(&self.root, &self.config, control);
+            let snapshot = self.with_store(|store| store.read_session()?.load_graph())?;
             kortex_core::trace("load snapshot", loaded);
             control.check()?;
             self.check_snapshot(&snapshot)?;
@@ -365,7 +370,8 @@ impl ReadService {
                     let mut data = json!({"items":items});
                     // Layers beside the ranked list (first page only): determined and meaning.
                     if offset == 0 && args.get("meaning").and_then(Value::as_bool) != Some(false) {
-                        data["layers"] = match store.search_layers(string(args, "text")?, limit.min(20), Some(crate::meaning::shared_embedder())) {
+                        let name_hits: Vec<String> = data["items"].as_array().into_iter().flatten().filter_map(|h| h["symbol"]["symbol_id"].as_str().map(str::to_owned)).collect();
+                        data["layers"] = match store.search_layers_with(string(args, "text")?, limit.min(20), Some(crate::meaning::shared_embedder()), &name_hits) {
                             Ok(layers) => layers,
                             Err(error) => json!({"determined":[],"meaning":[],"notes":[format!("meaning search unavailable: {error}")]}),
                         };
@@ -410,7 +416,12 @@ impl ReadService {
             let integrity = store.quick_integrity_within(control.remaining() / 2)?;
             kortex_core::trace("status: quick integrity", quick);
             control.check()?;
-            let indexed_partial = self.metadata.parser_diagnostic_count.unwrap_or_default() > 0
+            let indexed_partial = self
+                .metadata
+                .parser_loss_count
+                .or(self.metadata.parser_diagnostic_count)
+                .unwrap_or_default()
+                > 0
                 || self
                     .metadata
                     .diagnostics

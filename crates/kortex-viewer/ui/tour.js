@@ -10,6 +10,9 @@ function menuItems() {
     {label: "Tutorial", hint: "guided tour", run: () => startTutorial()},
     null,
     {label: "Projects…", hint: "", run: () => $("projects").click(), when: () => !!TAURI},
+    {label: "Export to PDF", hint: "", tip: "Save a PDF of the view as it is drawn now: title page, the graph, a legend, the selected item and lists of the visible nodes and relationships (kortex-project-YYMMDD-HHmm.pdf in Downloads).", run: () => exportPdf()},
+    {label: "Create report", hint: "", tip: "Write a Markdown report of the whole project: overview, architecture diagram, areas, entry points, riskiest symbols, dependencies, docs and tests (kortex-project-report-YYMMDD-HHmm.md in Downloads).", run: () => createReport(), when: () => !DEMO},
+    null,
     {label: "Reload index", hint: "", run: () => REPO && load(REPO)},
     {label: "Reset view", hint: "", run: () => $("reset").click()},
     {label: "Fit to screen", hint: "", run: () => $("fit").click()},
@@ -24,7 +27,7 @@ function openMenu() {
   menu.replaceChildren();
   for (const item of menuItems()) {
     if (item === null) { menu.append(document.createElement("hr")); continue; }
-    const b = el("button"); b.setAttribute("role", "menuitem"); b.append(el("span", item.label), el("kbd", item.hint));
+    const b = el("button"); b.setAttribute("role", "menuitem"); if (item.tip) b.dataset.tip = item.tip; b.append(el("span", item.label), el("kbd", item.hint));
     b.onclick = () => { closeMenu(); item.run(); }; menu.append(b);
   }
   menu.classList.remove("hidden"); menuBtn.setAttribute("aria-expanded", "true"); menu.querySelector("button")?.focus();
@@ -221,7 +224,7 @@ function restoreRealState() {
 
 const STEPS = [
   {title: "Welcome to the Kortex graph explorer", target: null, text: "This tour uses a small demo project, so nothing here touches your real index. Kortex turns a codebase into a graph: folders, files and symbols are nodes, and their relationships (calls, imports, documentation links…) are the lines between them. Use Next and Previous to move through the steps, or End to leave at any time; your own view is restored exactly."},
-  {title: "The menu", target: "#menuBtn", text: "The ☰ menu holds this tutorial, your list of projects, reloading the index, reset and fit, the 2D/3D switch, the docs-links toggle and a list of keyboard shortcuts. The same actions are also available as buttons in the top bar and in the Explore tab."},
+  {title: "The menu", target: "#menuBtn", text: "The ☰ menu holds this tutorial, your list of projects, reloading the index, reset and fit, the 2D/3D switch, the docs-links toggle, Export to PDF (the current view as a document) and Create report (a Markdown report of the whole project, also available as kortex report) and a list of keyboard shortcuts. The same actions are also available as buttons in the top bar and in the Explore tab."},
   {title: "What you are looking at", target: "#meta", text: "The Explore tab of the right-hand panel summarises the loaded project (the project name is in the window title): how many files, symbols and relationships were indexed, and which generation of the index you are viewing. If the index changes while the app is open, a banner offers to reload it. Large projects are never loaded whole; only the parts you open are fetched, which keeps the app fast and light on memory."},
   {title: "The starting view", target: "#stage", text: "The graph starts at the top of the project. Folder icons are folders, file icons are files (tagged and coloured by language) and circles are symbols, each with a letter that says what it is (ƒ function, C class, I interface, E enum, ✓ test, § doc section…) and a colour per kind; the Legend in the Explore tab lists them all. The graph is drawn in 3D by default. Lines are relationships between whatever is visible; a line between two folders summarises every relationship between the things inside them. Drag the background to rotate, shift-drag to pan and scroll to zoom."},
   {title: "Open a folder", target: "#stage", text: "Double-click a folder to replace it with its contents; everything unrelated fades so you can see what it holds and what links to it (click empty space, Esc or “Show all” brings everything back). Here we have just opened src, which reveals its sub-folders, and the lines re-route to the new nodes. Double-click an opened group (or use Collapse in the side panel) to fold it back up.", enter: async () => { await expand("d:src"); await demoSettle(); }},

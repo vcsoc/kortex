@@ -131,7 +131,7 @@ async fn sdk_cancellation_deadline_and_real_worker_saturation_recover() {
             .unwrap()
             .unwrap()
             .len(),
-        12
+        14
     );
     held.execute_batch("ROLLBACK").unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {

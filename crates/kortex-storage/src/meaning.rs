@@ -1110,6 +1110,17 @@ impl Store {
         limit: usize,
         embedder: Option<&dyn QueryEmbedder>,
     ) -> Result<serde_json::Value> {
+        self.search_layers_with(query, limit, embedder, &[])
+    }
+    /// Like [`Store::search_layers`], and also fuses `name_hits` (symbol ids ranked by name and
+    /// path elsewhere) into the combined `best` list.
+    pub fn search_layers_with(
+        &self,
+        query: &str,
+        limit: usize,
+        embedder: Option<&dyn QueryEmbedder>,
+        name_hits: &[String],
+    ) -> Result<serde_json::Value> {
         let generation = active_generation(&self.conn)?;
         let layers = layered(&self.conn, &generation, query, limit, embedder)?;
         let refs: Vec<&str> = layers
@@ -1117,6 +1128,7 @@ impl Store {
             .iter()
             .map(|h| h.reference.as_str())
             .chain(layers.meaning.iter().map(|h| h.reference.as_str()))
+            .chain(name_hits.iter().map(String::as_str))
             .collect();
         let info = self.describe_refs(&generation, &refs)?;
         let one = |reference: &str, extra: serde_json::Value| {
@@ -1131,7 +1143,99 @@ impl Store {
             }
             v
         };
+        // One list for readers who want a single answer: both layers fused by reciprocal rank, so a
+        // symbol that the words and the model agree on comes first. Each entry says who found it.
+        let mut fused: Vec<(String, f64, Vec<&str>)> = Vec::new();
+        let wants_tests = query.split(|c: char| !c.is_alphanumeric()).any(|w| {
+            matches!(
+                w.to_ascii_lowercase().as_str(),
+                "test" | "tests" | "spec" | "specs" | "fixture" | "fixtures" | "mock" | "mocks"
+            )
+        });
+        let wants_docs = query.split(|c: char| !c.is_alphanumeric()).any(|w| {
+            matches!(
+                w.to_ascii_lowercase().as_str(),
+                "doc" | "docs" | "documentation" | "readme" | "guide"
+            )
+        });
+        let name_refs: Vec<&str> = name_hits.iter().map(String::as_str).collect();
+        for (weight, tag, refs) in [
+            (
+                1.0,
+                "words",
+                layers
+                    .determined
+                    .iter()
+                    .map(|h| h.reference.as_str())
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                0.7,
+                "meaning",
+                layers
+                    .meaning
+                    .iter()
+                    .map(|h| h.reference.as_str())
+                    .collect::<Vec<_>>(),
+            ),
+            (0.6, "name", name_refs),
+        ] {
+            for (rank, reference) in refs.into_iter().enumerate() {
+                let gain = weight / (60.0 + rank as f64);
+                match fused.iter_mut().find(|(r, _, _)| r == reference) {
+                    Some(entry) => {
+                        entry.1 += gain;
+                        entry.2.push(tag);
+                    }
+                    None => fused.push((reference.to_owned(), gain, vec![tag])),
+                }
+            }
+        }
+        // Someone looking for where something is implemented rarely wants its tests or the prose about
+        // it first, unless they asked for those.
+        for entry in &mut fused {
+            let path = info
+                .get(entry.0.as_str())
+                .and_then(|v| v["path"].as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let is_test = path.split('/').any(|s| {
+                matches!(
+                    s,
+                    "test"
+                        | "tests"
+                        | "__tests__"
+                        | "spec"
+                        | "e2e"
+                        | "fixtures"
+                        | "__mocks__"
+                        | "testdata"
+                )
+            }) || path.contains(".test.")
+                || path.contains(".spec.")
+                || path
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|f| f.starts_with("test_") || f.contains("_test."));
+            let is_doc = path.ends_with(".md") || path.ends_with(".rst") || path.ends_with(".txt");
+            if is_test && !wants_tests {
+                entry.1 *= 0.4;
+            } else if is_doc && !wants_docs {
+                entry.1 *= 0.75;
+            }
+        }
+        fused.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        let best: Vec<serde_json::Value> = fused
+            .iter()
+            .take(limit)
+            .map(|(reference, score, found_by)| one(reference, serde_json::json!({"score": (score * 10000.0).round() / 10000.0, "found_by": found_by})))
+            .collect();
         Ok(serde_json::json!({
+            "best": best,
             "determined": layers.determined.iter().map(|h| one(&h.reference, serde_json::json!({"score": (h.score * 100.0).round() / 100.0, "why": h.why}))).collect::<Vec<_>>(),
             "meaning": layers.meaning.iter().map(|h| one(&h.reference, serde_json::json!({"similarity": (h.similarity * 1000.0).round() / 1000.0}))).collect::<Vec<_>>(),
             "notes": layers.notes,

@@ -152,6 +152,192 @@ fn matches(selector: &Selector, symbol: &Symbol) -> bool {
     path_matches(&selector.path, &symbol.file_path)
         && (selector.kinds.is_empty() || selector.kinds.contains(&symbol.kind))
 }
+struct Cycles {
+    violations: Vec<Value>,
+    files: usize,
+    edges: usize,
+    truncated: bool,
+}
+/// Import cycles between the files a rule selects: strongly connected groups of two or more files
+/// over resolved relationships of the rule's edge kinds (default IMPORTS). One violation per group
+/// carries a concrete closed path of real edges as evidence, so it can be followed and fixed.
+fn cycles(
+    service: &Service,
+    rule: &Rule,
+    symbols: &BTreeMap<&str, &Symbol>,
+    max: usize,
+    control: &RequestControl,
+) -> Result<Cycles> {
+    // An import can point at a file or at a symbol inside one; either way it is a dependency on that file.
+    let file_of_path: BTreeMap<&str, &str> = symbols
+        .values()
+        .filter(|s| s.kind == "file")
+        .map(|s| (s.file_path.as_str(), s.symbol_id.as_str()))
+        .collect();
+    let file_id = |id: &str| -> Option<&str> {
+        let symbol = symbols.get(id)?;
+        let file = if symbol.kind == "file" {
+            symbol.symbol_id.as_str()
+        } else {
+            file_of_path.get(symbol.file_path.as_str()).copied()?
+        };
+        path_matches(&rule.from.path, &symbols[file].file_path).then_some(file)
+    };
+    let mut files: Vec<&str> = symbols
+        .values()
+        .filter(|s| s.kind == "file" && path_matches(&rule.from.path, &s.file_path))
+        .map(|s| s.symbol_id.as_str())
+        .collect();
+    files.sort_unstable();
+    let index: BTreeMap<&str, usize> = files.iter().enumerate().map(|(i, f)| (*f, i)).collect();
+    let mut out: Vec<Vec<(usize, &Edge)>> = vec![Vec::new(); files.len()];
+    let mut edge_count = 0;
+    for edge in &service.snapshot.edges {
+        control.check()?;
+        if !rule.edge_kinds.contains(&edge.kind)
+            || !matches!(edge.resolution.as_str(), "exact" | "inferred")
+        {
+            continue;
+        }
+        let Some(target) = edge.target_id.as_deref() else {
+            continue;
+        };
+        let (Some(from), Some(to)) = (file_id(&edge.source_id), file_id(target)) else {
+            continue;
+        };
+        if from == to {
+            continue;
+        }
+        if let (Some(&a), Some(&b)) = (index.get(from), index.get(to)) {
+            out[a].push((b, edge));
+            edge_count += 1;
+        }
+    }
+    for list in &mut out {
+        list.sort_by(|x, y| x.1.id.cmp(&y.1.id));
+    }
+    // Tarjan, iterative so a deep import chain cannot overflow the stack.
+    let n = files.len();
+    let (mut idx, mut low, mut on, mut comp) = (
+        vec![usize::MAX; n],
+        vec![0; n],
+        vec![false; n],
+        vec![usize::MAX; n],
+    );
+    let (mut stack, mut counter, mut groups): (Vec<usize>, usize, Vec<Vec<usize>>) =
+        (vec![], 0, vec![]);
+    for root in 0..n {
+        if idx[root] != usize::MAX {
+            continue;
+        }
+        let mut work = vec![(root, 0usize)];
+        while let Some(&(v, i)) = work.last() {
+            control.check()?;
+            if i == 0 && idx[v] == usize::MAX {
+                idx[v] = counter;
+                low[v] = counter;
+                counter += 1;
+                stack.push(v);
+                on[v] = true;
+            }
+            if i < out[v].len() {
+                work.last_mut().unwrap().1 += 1;
+                let w = out[v][i].0;
+                if idx[w] == usize::MAX {
+                    work.push((w, 0));
+                } else if on[w] {
+                    low[v] = low[v].min(idx[w]);
+                }
+            } else {
+                work.pop();
+                if let Some(&(parent, _)) = work.last() {
+                    low[parent] = low[parent].min(low[v]);
+                }
+                if low[v] == idx[v] {
+                    let mut group = vec![];
+                    while let Some(w) = stack.pop() {
+                        on[w] = false;
+                        comp[w] = groups.len();
+                        group.push(w);
+                        if w == v {
+                            break;
+                        }
+                    }
+                    groups.push(group);
+                }
+            }
+        }
+    }
+    let mut cyclic: Vec<&Vec<usize>> = groups.iter().filter(|g| g.len() > 1).collect();
+    cyclic.sort_by(|a, b| {
+        b.len()
+            .cmp(&a.len())
+            .then_with(|| files[a[0]].cmp(files[b[0]]))
+    });
+    let mut violations = vec![];
+    let mut truncated = false;
+    for group in cyclic {
+        if violations.len() >= max {
+            truncated = true;
+            break;
+        }
+        let start = *group.iter().min().unwrap();
+        let id = comp[start];
+        // Shortest closed walk from `start` back to itself inside the group.
+        let mut prev: BTreeMap<usize, (usize, &Edge)> = BTreeMap::new();
+        let mut queue = VecDeque::from([start]);
+        let mut closing: Option<(usize, &Edge)> = None;
+        'search: while let Some(v) = queue.pop_front() {
+            for (w, edge) in &out[v] {
+                if comp[*w] != id {
+                    continue;
+                }
+                if *w == start {
+                    closing = Some((v, edge));
+                    break 'search;
+                }
+                if !prev.contains_key(w) {
+                    prev.insert(*w, (v, edge));
+                    queue.push_back(*w);
+                }
+            }
+        }
+        let Some((last, closing_edge)) = closing else {
+            continue;
+        };
+        let mut path: Vec<&Edge> = vec![closing_edge];
+        let mut at = last;
+        while at != start {
+            let (before, edge) = prev[&at];
+            path.push(edge);
+            at = before;
+        }
+        path.reverse();
+        let members: Vec<&str> = group
+            .iter()
+            .map(|g| symbols[files[*g]].file_path.as_str())
+            .collect();
+        let mut shown = members.clone();
+        shown.sort_unstable();
+        shown.truncate(8);
+        violations.push(json!({
+            "rule_id": rule.id,
+            "source_id": files[start],
+            "target_id": path.last().and_then(|e| e.target_id.clone()).unwrap_or_default(),
+            "edge_path": path.iter().map(|e| e.id.clone()).collect::<Vec<_>>(),
+            "edges": path,
+            "confidence": path.iter().map(|e| e.confidence).fold(1.0, f64::min),
+            "cycle_size": group.len(),
+            "files": shown,
+        }));
+    }
+    Ok(Cycles {
+        violations,
+        files: files.len(),
+        edges: edge_count,
+        truncated,
+    })
+}
 pub fn evaluate(service: &Service, args: &Value, control: &RequestControl) -> Result<Value> {
     control.check()?;
     let mut policy = args.clone();
@@ -180,7 +366,7 @@ pub fn evaluate(service: &Service, args: &Value, control: &RequestControl) -> Re
         if rule.id.is_empty()
             || rule.id.len() > 128
             || !ids.insert(&rule.id)
-            || rule.kind != "forbid_dependency"
+            || !matches!(rule.kind.as_str(), "forbid_dependency" | "forbid_cycles")
             || !(1..=10).contains(&rule.max_depth)
             || rule.edge_kinds.is_empty()
             || rule.edge_kinds.len() > DEPENDENCIES.len()
@@ -218,6 +404,21 @@ pub fn evaluate(service: &Service, args: &Value, control: &RequestControl) -> Re
         let start_steps = steps;
         let start_uncertain = uncertain.len();
         let mut sources_examined = 0;
+        if rule.kind == "forbid_cycles" {
+            let found = cycles(service, rule, &symbols, request.max_violations, control)?;
+            sources_examined = found.files;
+            steps += found.edges;
+            truncated |= found.truncated;
+            for v in found.violations {
+                if violations.len() >= request.max_violations {
+                    truncated = true;
+                    break;
+                }
+                violations.push(v);
+            }
+            evaluated.push(json!({"rule_id":rule.id,"sources_examined":sources_examined,"edges_examined":found.edges,"complete":!found.truncated}));
+            continue;
+        }
         for source in symbols.values() {
             control.check()?;
             if !matches(&rule.from, source) {
@@ -288,12 +489,16 @@ pub fn evaluate(service: &Service, args: &Value, control: &RequestControl) -> Re
     }
     let complete = !truncated
         && uncertain.is_empty()
-        && service.snapshot.diagnostics.is_empty()
-        && service
+        && !service
             .snapshot
-            .files
+            .diagnostics
             .iter()
-            .all(|f| f.diagnostics.is_empty());
+            .any(|d| crate::discovery_diagnostic_is_partial(d))
+        && service.snapshot.files.iter().all(|f| {
+            !f.diagnostics
+                .iter()
+                .any(|d| kortex_core::diagnostic_loses_data(d))
+        });
     let exit = if !violations.is_empty() {
         10
     } else if !complete {

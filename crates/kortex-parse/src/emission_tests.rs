@@ -12,19 +12,19 @@ fn unchanged_deep_prefixes_keep_complete_pre_borrow_provider_outputs() {
             "python",
             "deep.py",
             format!("def {name}():\n    return {expr}\n"),
-            "92c0c06d75a09260a6174696e3091d2f276c9b86f8a81d0855e5928c83964d42",
+            "fac44a0a831065b79f663f09ca9e0a9c173794e29c26c50cc172d3075cdd6f16",
         ),
         (
             "php",
             "deep.php",
             format!("<?php function {name}() {{ return {expr}; }}\n"),
-            "93206ddf71d72f8734189d51e0aee98c9122d9f66a1f2672f5740c9593b2d236",
+            "92a2fe8894cabdcf6cd1e21824e421e3327b5a345344bf3f7dd43e5ac622747c",
         ),
         (
             "cpp",
             "deep.cpp",
             format!("int {name}() {{ return {expr}; }}\n"),
-            "90c957013c927ebe5e14e8214b822e210706800666097ce19d8644dd8a1caf93",
+            "4b1d832a9237a22c2428a836eeb800762bfda186476264060ff5424088c7329a",
         ),
     ] {
         let file = parse_bounded_with_output_limits(
@@ -57,11 +57,11 @@ fn broad_binding_pending_work_refuses_before_enqueue_without_changing_trusted_fa
     let trusted = parse("pending-fixture", "bindings.py", "python", &source).unwrap();
     let bytes = kortex_json::to_vec(&trusted).unwrap();
     assert_eq!(trusted.symbols.len(), 4096);
-    assert_eq!(bytes.len(), 13_750_793);
+    assert_eq!(bytes.len(), 13_488_489);
     // Exact pre-admission-change compatibility output, including its diagnostic.
     assert_eq!(
         hash(&bytes),
-        "41ed5ff6ec8466afe6e3f5b2f642232e6312c774e132cedf2f6f5a1857730b98"
+        "6501e73c5726b3ba53c6d237efd56038586d8303e0d39eec525b090bd7c68d9a"
     );
     let error = parse_bounded_with_output_limits(
         "pending-fixture",

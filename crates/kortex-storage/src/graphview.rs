@@ -13,6 +13,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
+#[path = "report.rs"]
+mod report;
 const NONE: u32 = u32::MAX;
 const PAGE: usize = 250;
 const DRAWABLE: &str = "'function','method','constructor','class','struct','enum','trait','interface','type_alias','module','namespace','table','view','test','doc_section','doc_requirement','route'";
@@ -1509,6 +1511,7 @@ pub fn route(
             Ok(json!({"meta":view.meta(),"start":start,"links":view.links(&ids)?}))
         }
         ("GET", "/api/start") => Ok(view.start()),
+        ("GET", "/api/report") => Ok(json!({"name":view.meta()["name"],"markdown":view.report()?})),
         ("GET", "/api/children") => view.children(get("id")),
         ("GET", "/api/neighbors") => view.neighbors(get("id")),
         ("GET", "/api/search") => view.search(get("q")),
