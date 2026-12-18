@@ -1,4 +1,4 @@
-# Language support 0.1.6
+# Language support 0.1.7
 
 Programming languages and structured configuration use Tree-sitter grammars; Godot text resources and documentation use bounded in-process readers. Files are read as bounded UTF-8 text without executing repository code or installing dependencies. Syntax errors yield partial facts/diagnostics instead of parser crashes. AST depth and parse deadlines are bounded.
 

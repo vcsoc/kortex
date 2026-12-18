@@ -6,7 +6,7 @@ Kortex is an independently implemented, local-first Rust code intelligence engin
 
 ## Development status
 
-Version 0.1.6 is functional development software, **not a completed P0 production release**. The authoritative requirements are in [KORTEX_SPECIFICATION.md](KORTEX_SPECIFICATION.md). See [implementation and remaining gates](docs/IMPLEMENTATION_PLAN.md) and [executed tests](docs/TEST_RESULTS.md). No affiliation with GitNexus and no restricted implementation code copied.
+Version 0.1.7 is functional development software, **not a completed P0 production release**. The authoritative requirements are in [KORTEX_SPECIFICATION.md](KORTEX_SPECIFICATION.md). See [implementation and remaining gates](docs/IMPLEMENTATION_PLAN.md) and [executed tests](docs/TEST_RESULTS.md). No affiliation with GitNexus and no restricted implementation code copied.
 
 Implemented and locally tested:
 
