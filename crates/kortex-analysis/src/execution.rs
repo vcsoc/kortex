@@ -237,19 +237,60 @@ pub(crate) fn finish(
     Ok(response)
 }
 
-/// Drop the last fifth of the biggest top-level list in `data`; returns its name, or None when
-/// there is nothing left worth dropping.
+/// Lists that summarise an answer and must survive trimming: the per-file view, the risk reasoning
+/// and the alternatives for an ambiguous name are small and are what a reader needs most.
+const KEEP_WHOLE: &[&str] = &[
+    "affected_files",
+    "risk_factors",
+    "files",
+    "targets",
+    "ambiguity",
+    "warnings",
+    "changes",
+];
+
+/// Drop the last fifth of the bulkiest list in `data` (a top-level list or one inside a top-level
+/// object, such as `traversal.edges`); returns its name, or None when nothing is left to drop.
 fn trim_longest_list(data: &mut serde_json::Map<String, Value>) -> Option<String> {
-    let name = data
-        .iter()
-        .filter_map(|(k, v)| {
-            v.as_array()
-                .filter(|a| a.len() > 1)
-                .map(|a| (k.clone(), serde_json::to_vec(a).map_or(0, |b| b.len())))
-        })
-        .max_by_key(|(_, size)| *size)?
-        .0;
-    let list = data.get_mut(&name)?.as_array_mut()?;
+    let size = |v: &Value| serde_json::to_vec(v).map_or(0, |b| b.len());
+    let mut best: Option<(String, Option<String>, usize)> = None;
+    for (key, value) in data.iter() {
+        if KEEP_WHOLE.contains(&key.as_str()) {
+            continue;
+        }
+        match value {
+            Value::Array(list) if list.len() > 1 => {
+                let n = size(value);
+                if best.as_ref().is_none_or(|b| n > b.2) {
+                    best = Some((key.clone(), None, n));
+                }
+            }
+            Value::Object(inner) => {
+                for (inner_key, inner_value) in inner {
+                    if let Value::Array(list) = inner_value
+                        && list.len() > 1
+                    {
+                        let n = size(inner_value);
+                        if best.as_ref().is_none_or(|b| n > b.2) {
+                            best = Some((key.clone(), Some(inner_key.clone()), n));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let (key, inner, _) = best?;
+    let (list, name) = match inner {
+        None => (data.get_mut(&key)?.as_array_mut()?, key.clone()),
+        Some(inner) => (
+            data.get_mut(&key)?
+                .as_object_mut()?
+                .get_mut(&inner)?
+                .as_array_mut()?,
+            format!("{key}.{inner}"),
+        ),
+    };
     let keep = (list.len() * 4 / 5).min(list.len() - 1);
     list.truncate(keep);
     Some(name)

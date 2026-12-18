@@ -299,7 +299,6 @@ fn import_or_metadata(n: Node<'_>) -> bool {
             | "attribute_item"
             | "inner_attribute_item"
             | "macro_invocation"
-            | "decorator"
             | "global_statement"
             | "nonlocal_statement"
     )
@@ -432,6 +431,10 @@ pub(super) fn reference(n: Node<'_>, source: &str, file: &mut Sink, owner: &str)
     let is_type = type_context(n);
     let mut child = n;
     let mut callee_part = true;
+    // Only a node that IS the callee of a call is skipped (the call itself is recorded as CALLS).
+    // Identifiers anywhere deeper, such as the arguments of `a(b).c()`, are ordinary references.
+    let mut first = true;
+    let mut crossed = false;
     while let Some(p) = child.parent() {
         if matches!(
             p.kind(),
@@ -442,16 +445,41 @@ pub(super) fn reference(n: Node<'_>, source: &str, file: &mut Sink, owner: &str)
         if import_or_metadata(p) {
             return Ok(());
         }
-        if aggregate(p) {
+        // Crossing an argument list, a function body, a literal or an index means the identifier is a
+        // value in its own right, not a segment of the dotted name above it.
+        if matches!(
+            p.kind(),
+            "arguments"
+                | "argument_list"
+                | "call_expression"
+                | "call"
+                | "arrow_function"
+                | "function_expression"
+                | "function"
+                | "statement_block"
+                | "block"
+                | "object"
+                | "array"
+                | "parenthesized_expression"
+                | "subscript_expression"
+                | "index_expression"
+                | "template_substitution"
+                | "jsx_expression"
+        ) {
+            crossed = true;
+        }
+        if aggregate(p) && !crossed {
             return Ok(());
         } // the complete qualified name is emitted once
         if !is_type
             && callee_part
+            && first
             && matches!(p.kind(), "call" | "call_expression")
             && p.child_by_field_name("function") == Some(child)
         {
             return Ok(());
         }
+        first = false;
         if p.kind() == "lifetime" {
             return Ok(());
         }

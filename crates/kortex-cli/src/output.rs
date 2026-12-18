@@ -636,6 +636,7 @@ fn context_view(value: &Value, names: &Names, theme: &Theme) -> String {
     let s = &data["symbol"];
     let b = Brief::of(s);
     let mut out = header(value, &format!("context · {}", b.name), theme);
+    out.push_str(&ambiguity_block(data, theme));
     out.push('\n');
     let mut rows = vec![
         ("Symbol", b.name.clone()),
@@ -747,48 +748,165 @@ fn symbols_table(list: &Value, theme: &Theme, total: usize) -> String {
     }
     capped(&t, total, theme)
 }
+/// When a name matched several symbols: which one was used, which were passed over, and how to pick another.
+fn ambiguity_block(data: &Value, theme: &Theme) -> String {
+    let notes: Vec<&Value> = match &data["ambiguity"] {
+        Value::Array(list) => list.iter().collect(),
+        Value::Object(_) => vec![&data["ambiguity"]],
+        _ => return String::new(),
+    };
+    let mut out = String::new();
+    for note in notes {
+        let chosen = &note["chosen"];
+        out.push_str(&format!(
+            "\n  {} {} matches {} symbols; using {} {} ({}:{}). {}\n",
+            theme.yellow("note:"),
+            theme.bold(text(&note["selector"])),
+            num(&note["matches"]),
+            text(&chosen["kind"]),
+            text(&chosen["qualified_name"]),
+            text(&chosen["file_path"]),
+            num(&chosen["line"]),
+            theme.dim("Others:")
+        ));
+        let mut t = Table::new(&["KIND", "SYMBOL", "LOCATION", "USED BY"])
+            .path(2)
+            .right(3);
+        for o in note["others"].as_array().into_iter().flatten().take(6) {
+            t.row([
+                text(&o["kind"]).to_owned(),
+                text(&o["qualified_name"]).to_owned(),
+                format!("{}:{}", text(&o["file_path"]), num(&o["line"])),
+                num(&o["inbound"]),
+            ]);
+        }
+        out.push_str(&t.render(theme, 4));
+        out.push_str(&format!(
+            "  {}\n",
+            theme.dim("Pick another with path:name, for example the location above.")
+        ));
+    }
+    out
+}
+
+fn risk_painted(level: &str, theme: &Theme) -> String {
+    let word = level.to_uppercase();
+    match level {
+        "critical" => theme.red(&theme.bold(&word)),
+        "high" => theme.red(&word),
+        "medium" => theme.yellow(&word),
+        _ => theme.green(&word),
+    }
+}
+
 fn impact_view(value: &Value, names: &Names, theme: &Theme) -> String {
     let _ = names;
     let data = &value["data"];
     let b = Brief::of(&data["target"]);
     let mut out = header(value, &format!("impact · {}", b.name), theme);
+    out.push_str(&ambiguity_block(data, theme));
     out.push('\n');
-    let risk = text(&data["risk"]);
-    let risk_painted = match risk {
-        "high" => theme.red(risk),
-        "medium" => theme.yellow(risk),
-        _ => theme.green(risk),
-    };
-    out.push_str(&facts(
-        &[
-            ("Target", format!("{}  {}", b.name, theme.dim(&b.location))),
+    let files = &data["files"];
+    let mut facts_rows = vec![
+        ("Target", format!("{}  {}", b.name, theme.dim(&b.location))),
+        (
+            "Dependents",
+            format!(
+                "{} files ({} directly), {} test files, {} modules",
+                num(&files["total"]),
+                num(&files["direct"]),
+                num(&files["tests"]),
+                num(&files["modules"])
+            ),
+        ),
+        (
+            "Reach",
+            format!(
+                "{} direct · {} indirect symbols",
+                num(&data["direct"]),
+                num(&data["indirect"])
+            ),
+        ),
+        (
+            "Risk",
+            format!(
+                "{}  {}",
+                risk_painted(text(&data["risk"]), theme),
+                theme.dim(&format!(
+                    "score {}/100: see the factors below",
+                    num(&data["risk_score"])
+                ))
+            ),
+        ),
+    ];
+    if let Some(targets) = data["targets"].as_array() {
+        facts_rows.insert(
+            1,
             (
-                "Reach",
+                "Also merged",
                 format!(
-                    "{} direct · {} indirect",
-                    num(&data["direct"]),
-                    num(&data["indirect"])
+                    "{} more declarations of the same name",
+                    targets.len().saturating_sub(1)
                 ),
             ),
-            (
-                "Risk",
-                format!(
-                    "{risk_painted} {}",
-                    theme.dim("(heuristic estimate, not a guarantee)")
-                ),
-            ),
-        ],
+        );
+    }
+    out.push_str(&facts(&facts_rows, theme));
+    let factors = data["risk_factors"].as_array().cloned().unwrap_or_default();
+    if !factors.is_empty() {
+        out.push_str(&section("Why this risk", Some(factors.len()), theme));
+        let mut t = Table::new(&["FACTOR", "EVIDENCE", "POINTS"]).right(2);
+        for f in &factors {
+            let p = f["points"].as_i64().unwrap_or(0);
+            t.row([
+                text(&f["factor"]).to_owned(),
+                text(&f["detail"]).to_owned(),
+                if p > 0 {
+                    format!("+{p}")
+                } else {
+                    p.to_string()
+                },
+            ]);
+        }
+        out.push_str(&t.render(theme, 2));
+    }
+    let dependents = data["affected_files"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    out.push_str(&section(
+        "Files that depend on it",
+        Some(dependents.len()),
         theme,
     ));
-    let affected = count(&data["symbols"]);
-    out.push_str(&section("Affected symbols", Some(affected), theme));
-    if affected == 0 {
+    if dependents.is_empty() {
         out.push_str(&format!(
             "  {}\n",
             theme.dim("none within the configured depth")
         ));
     } else {
-        out.push_str(&symbols_table(&data["symbols"], theme, affected));
+        let mut t = Table::new(&["FILE", "DIRECT", "TOTAL", "TEST"])
+            .path(0)
+            .right(1)
+            .right(2);
+        for f in dependents.iter().take(ROW_CAP) {
+            t.row([
+                text(&f["path"]).to_owned(),
+                num(&f["direct"]),
+                num(&f["total"]),
+                if f["is_test"] == true {
+                    "yes".into()
+                } else {
+                    String::new()
+                },
+            ]);
+        }
+        out.push_str(&capped(&t, dependents.len(), theme));
+    }
+    let symbols = count(&data["symbols"]);
+    if symbols > 0 {
+        out.push_str(&section("Affected symbols", Some(symbols), theme));
+        out.push_str(&symbols_table(&data["symbols"], theme, symbols));
     }
     if count(&data["likely_tests"]) > 0 {
         out.push_str(&section(

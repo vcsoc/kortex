@@ -270,7 +270,7 @@ pub fn trace(label: &str, started: std::time::Instant) {
         eprintln!("trace: {label}: {:.2}s", started.elapsed().as_secs_f64());
     }
 }
-pub const PARSER_VERSION: &str = "tree-sitter-0.25-kortex-11";
+pub const PARSER_VERSION: &str = "tree-sitter-0.25-kortex-12";
 /// Diagnostic prefix for a discovered file excluded from the index by resource limits.
 /// Such files keep path and content hash (exact freshness) but carry no facts.
 pub const SKIPPED_DIAGNOSTIC: &str = "resource budget: file not indexed";

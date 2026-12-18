@@ -317,11 +317,10 @@ pub fn response_schema(operation: &str) -> Value {
             ],
         ),
         "impact" => object(
-            json!({"affected_documents":array(json!({"type":"object"})),"target":reference("symbol"),"risk":{"enum":["low","medium","high"]},"risk_is_heuristic":{"const":true},"direct":{"type":"integer"},"indirect":{"type":"integer"},"traversal":reference("traversal"),"symbols":symbols,"likely_tests":symbols,"likely_test_associations":array(object(json!({"symbol_id":string(),"depth":{"type":"integer"},"confidence":{"type":"number"},"edge_path":array(string()),"test_evidence":{"type":"object"}}),&["symbol_id","depth","confidence","edge_path","test_evidence"]))}),
+            json!({"affected_documents":array(json!({"type":"object"})),"target":reference("symbol"),"risk":{"enum":["low","medium","high","critical"]},"risk_score":{"type":"integer"},"risk_factors":array(json!({"type":"object"})),"affected_files":array(json!({"type":"object"})),"files":{"type":"object"},"ambiguity":{"type":"object"},"direct":{"type":"integer"},"indirect":{"type":"integer"},"traversal":reference("traversal"),"symbols":symbols,"likely_tests":symbols,"likely_test_associations":array(object(json!({"symbol_id":string(),"depth":{"type":"integer"},"confidence":{"type":"number"},"edge_path":array(string()),"test_evidence":{"type":"object"}}),&["symbol_id","depth","confidence","edge_path","test_evidence"]))}),
             &[
                 "target",
                 "risk",
-                "risk_is_heuristic",
                 "direct",
                 "indirect",
                 "traversal",

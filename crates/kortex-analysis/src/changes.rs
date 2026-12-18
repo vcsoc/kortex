@@ -189,6 +189,7 @@ impl Service {
                 .any(|entry| entry.starts_with("160000 "));
         let raw = diff(&["--name-status", "-z"], &[])?;
         let mut parts = raw.split_terminator('\0');
+        let t_changes = std::time::Instant::now();
         let mut changes = vec![];
         let mut changed = BTreeSet::new();
         let mut warnings = BTreeSet::new();
@@ -423,7 +424,13 @@ impl Service {
                 }
             }
         }
+        kortex_core::trace(
+            "changes: diff + map files to symbols + traversals",
+            t_changes,
+        );
+        let t_tests = std::time::Instant::now();
         let evidenced_tests = super::test_map::evidenced_tests(self, &affected, control)?;
+        kortex_core::trace("changes: test evidence", t_tests);
         let likely_tests: Vec<_> = affected
             .iter()
             .filter(|id| {
@@ -437,7 +444,9 @@ impl Service {
             .chain(affected.iter())
             .map(|id| id.as_str())
             .collect();
+        let t_docs = std::time::Instant::now();
         let affected_documents = crate::docs::documents_for(self, &touched, control)?;
+        kortex_core::trace("changes: documents", t_docs);
         Ok(
             json!({"affected_documents":affected_documents,"index_head":self.snapshot.git_head,"diff_base":args.get("base"),"diff_head":args.get("head"),"resolved_diff_base":old_revision,"resolved_diff_head":new_revision,"diff_base_kind":old_kind,"diff_head_kind":new_kind,"staged":staged,"unstaged":unstaged,"changes":changes,"changed_symbols":changed.iter().filter_map(|id|self.snapshot.symbol(id)).collect::<Vec<_>>(),"affected_symbols":affected.iter().filter_map(|id|self.snapshot.symbol(id)).collect::<Vec<_>>(),"likely_tests":likely_tests,"partial":partial,"warnings":warnings,"truncated":truncated}),
         )

@@ -87,7 +87,12 @@ fn every_command_succeeds_and_prints_a_readable_table() {
         ),
         (
             &["impact", "require_auth"],
-            &["Affected symbols", "login", "Risk"],
+            &[
+                "Files that depend on it",
+                "Affected symbols",
+                "login",
+                "Risk",
+            ],
         ),
         (
             &["trace", "--from", "login", "--to", "hash_password"],

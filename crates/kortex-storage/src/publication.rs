@@ -115,7 +115,23 @@ impl Store {
             .map_err(db_error)?;
         let mut timings = CommitTimings::default();
         let start = Instant::now();
-        let raw = serde_json::to_string(snapshot)?;
+        // Big graphs are stored as independent compressed parts (written and read on all cores).
+        // Smaller ones, and tests that exercise the older chunking, keep a single JSON document.
+        #[cfg(test)]
+        let part_format = crate::TEST_SNAPSHOT_CHUNK_BYTES.with(|c| c.get()).is_none()
+            && snapshot.edges.len() + snapshot.files.len() >= crate::PART_THRESHOLD;
+        #[cfg(not(test))]
+        let part_format = snapshot.edges.len() + snapshot.files.len() >= crate::PART_THRESHOLD;
+        let parts = if part_format {
+            Some(crate::snapshot_parts(snapshot)?)
+        } else {
+            None
+        };
+        let raw = if part_format {
+            String::new()
+        } else {
+            serde_json::to_string(snapshot)?
+        };
         timings.snapshot_serialization = start.elapsed();
         let tx = self.conn.transaction().map_err(db_error)?;
         let start = Instant::now();
@@ -127,7 +143,7 @@ impl Store {
         // SQLite refuses any single value above ~1 GB. Large snapshots are stored as ordered
         // BLOB chunks with an empty inline marker; ordinary snapshots keep the inline format.
         let chunk_bytes = crate::snapshot_chunk_bytes();
-        let chunked = raw.len() > chunk_bytes;
+        let chunked = parts.is_some() || raw.len() > chunk_bytes;
         let inline = if chunked { "" } else { raw.as_str() };
         tx.execute("INSERT INTO generations(id,repo_id,status,git_head,config_hash,grammar_hash,started_at,snapshot) VALUES(?1,?2,'building',?3,?4,?5,datetime('now'),?6)", params![snapshot.generation_id,snapshot.repo_id,snapshot.git_head,snapshot.config_hash,snapshot.grammar_hash,inline]).map_err(db_error)?;
         if chunked {
@@ -136,30 +152,38 @@ impl Store {
             let mut insert = tx
                 .prepare("INSERT INTO generation_snapshot_chunks(generation_id,seq,data) VALUES(?1,?2,?3)")
                 .map_err(db_error)?;
-            // Compress the chunks side by side, then insert them in order.
-            let pieces: Vec<&[u8]> = raw.as_bytes().chunks(chunk_bytes).collect();
-            let packed: Vec<Result<Vec<u8>>> = std::thread::scope(|scope| {
-                let handles: Vec<_> = pieces
-                    .iter()
-                    .map(|p| scope.spawn(move || crate::compress_chunk(p)))
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|h| {
-                        h.join().unwrap_or_else(|_| {
-                            Err(Error::new(
-                                "STORAGE_ERROR",
-                                "snapshot compression worker failed",
-                                6,
-                            ))
+            if let Some(parts) = &parts {
+                for (seq, part) in parts.iter().enumerate() {
+                    insert
+                        .execute(params![snapshot.generation_id, seq as i64, part])
+                        .map_err(db_error)?;
+                }
+            } else {
+                // Compress the chunks side by side, then insert them in order.
+                let pieces: Vec<&[u8]> = raw.as_bytes().chunks(chunk_bytes).collect();
+                let packed: Vec<Result<Vec<u8>>> = std::thread::scope(|scope| {
+                    let handles: Vec<_> = pieces
+                        .iter()
+                        .map(|p| scope.spawn(move || crate::compress_chunk(p)))
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|h| {
+                            h.join().unwrap_or_else(|_| {
+                                Err(Error::new(
+                                    "STORAGE_ERROR",
+                                    "snapshot compression worker failed",
+                                    6,
+                                ))
+                            })
                         })
-                    })
-                    .collect()
-            });
-            for (seq, chunk) in packed.into_iter().enumerate() {
-                insert
-                    .execute(params![snapshot.generation_id, seq as i64, chunk?])
-                    .map_err(db_error)?;
+                        .collect()
+                });
+                for (seq, chunk) in packed.into_iter().enumerate() {
+                    insert
+                        .execute(params![snapshot.generation_id, seq as i64, chunk?])
+                        .map_err(db_error)?;
+                }
             }
         }
         // SQLite has copied the bound snapshot; do not retain its large second representation

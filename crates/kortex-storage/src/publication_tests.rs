@@ -268,3 +268,58 @@ fn compressed_snapshot_chunks_round_trip_and_are_marked() {
     assert_eq!(crate::inflate_chunk(&packed).unwrap(), raw);
     assert!(crate::inflate_chunk(b"KXZ1not deflate data").is_err());
 }
+
+#[test]
+fn part_format_round_trips_a_large_snapshot_in_parallel_and_rejects_damage() {
+    use kortex_core::{Edge, Snapshot};
+    let edge = |i: usize| Edge {
+        id: format!("e{i}"),
+        repo_id: "r".into(),
+        source_id: format!("s{}", i % 977),
+        target_id: (!i.is_multiple_of(5)).then(|| format!("t{}", i % 613)),
+        kind: "CALLS".into(),
+        source_span: Default::default(),
+        resolution: if i.is_multiple_of(5) {
+            "unresolved"
+        } else {
+            "exact"
+        }
+        .into(),
+        confidence: 1.0,
+        resolver: "test".into(),
+        evidence: format!("a.py:{i}: name"),
+        candidates: vec![],
+    };
+    let snapshot = Snapshot {
+        repo_id: "r".into(),
+        root: "/x".into(),
+        generation_id: "g1".into(),
+        git_head: Some("abc".into()),
+        config_hash: "c".into(),
+        grammar_hash: "gr".into(),
+        resolution_hash: "rh".into(),
+        diagnostics: vec!["d1".into(), "d2".into()],
+        edges: (0..95_000).map(edge).collect(),
+        ..Snapshot::default()
+    };
+    let parts = crate::snapshot_parts(&snapshot).unwrap();
+    assert_eq!(parts.len(), 1 + 3, "header plus three edge batches");
+    assert!(parts.iter().all(|p| p.starts_with(crate::PART_MAGIC)));
+    let back = crate::snapshot_from_parts(&parts).unwrap();
+    assert_eq!(back.edges.len(), snapshot.edges.len());
+    assert_eq!(back.edges[94_999].id, "e94999");
+    assert_eq!(back.edges[5].target_id, None);
+    assert_eq!(
+        (
+            back.repo_id.as_str(),
+            back.git_head.as_deref(),
+            back.diagnostics.len()
+        ),
+        ("r", Some("abc"), 2)
+    );
+    // A missing header or damaged part is refused, never partially loaded.
+    assert!(crate::snapshot_from_parts(&parts[1..]).is_err());
+    let mut damaged = parts.clone();
+    damaged[2][10] ^= 0xFF;
+    assert!(crate::snapshot_from_parts(&damaged).is_err());
+}

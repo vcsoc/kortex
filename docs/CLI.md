@@ -1,4 +1,4 @@
-# CLI 0.1.7
+# CLI 0.1.8
 
 Use `kortex index . [--verify]` for a human summary, `kortex view [path]` for the [lazy-loading graph explorer](DESKTOP.md) (desktop app, browser fallback), and `kortex setup [--dry-run]` for [agent integrations](HARNESSES.md).
 

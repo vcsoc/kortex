@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.8 - Impact accuracy, explainable risk, faster loads
+
+- Impact recall on a 12-symbol Athena battery rose from 44% to 95% of the files that truly use a symbol (a widely used decorator went from 4 of 39 files to 39 of 39). Two parser bugs: identifiers inside call arguments (`useClass: JwtAuthGuard`, `{ provide: X, useValue: Y }`) and inside decorators (`@UseGuards(JwtAuthGuard)`, `@TenantId()`) lost their REFERENCES; and an oversize answer trimmed the per-file list instead of the raw traversal. Parser version bumped, so `kortex index` re-parses once.
+- `impact` now reports `affected_files` (direct/total/test/module per file), a `files` summary, `targets` (equally real declarations are merged), and an additive, explained risk: `risk_score` 0-100, `risk_factors` (reach, direct dependents, spread, tests, critical area, public surface, callers Kortex cannot see) and a new `critical` level. The "heuristic" label is gone from the output; the basis is shown instead.
+- A name that matches several symbols no longer fails with AMBIGUOUS_SYMBOL: Kortex picks the production declaration with the most use, and says which others it passed over (`data.ambiguity`, shown as a note) so you can pick with `path:name`.
+- Snapshots of 20,000+ items are stored as independent compressed parts written and read on all cores: loading the athena snapshot dropped from 0.75 s to 0.20 s, so each command is about 0.4 s faster. Older indexes still read; `kortex index` rewrites them.
+
 ## 0.1.7 - Search by meaning, explorer overhaul, one-line installers, large-repository fixes
 
 - Search by meaning: Determined layer (identifier splitting, stemming, concept lexicon, doc comments, linked documents) plus Meaning layer from an embedded MiniLM-L6 model run in-process; `query` returns `data.layers`; `kortex index` builds the index; explorer groups results by layer. Explorer: group-area backgrounds and spread layout, entry-point highlighting on first load, double-click centres the item with its connections.

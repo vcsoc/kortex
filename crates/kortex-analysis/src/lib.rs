@@ -10,6 +10,7 @@ pub mod meaning;
 #[cfg(test)]
 mod meaning_tests;
 mod read_service;
+mod risk;
 mod rules;
 mod test_map;
 pub use read_service::ReadService;
@@ -372,7 +373,8 @@ impl Service {
         ))?;
         self.lookup_with_control(selector, &control)
     }
-    pub fn lookup_with_control(&self, selector: &str, control: &RequestControl) -> Result<&Symbol> {
+    /// Every symbol a selector names (id, qualified name, name, or `path:name` / `path:line`).
+    fn find_matches(&self, selector: &str, control: &RequestControl) -> Result<Vec<&Symbol>> {
         let mut found = vec![];
         for s in self.snapshot.symbols() {
             control.check()?;
@@ -409,18 +411,110 @@ impl Service {
                 found.truncate(1);
             }
         }
-        match found.as_slice() {
-            [s] => Ok(s),
-            [] => Err(Error::new("SYMBOL_NOT_FOUND", selector, 3)),
-            _ => Err(Error::new(
-                "AMBIGUOUS_SYMBOL",
-                format!(
-                    "{selector}: {} matches; use file:name or symbol_id",
-                    found.len()
-                ),
-                4,
-            )),
+        Ok(found)
+    }
+    /// All symbols a selector names, best first: real declarations (types, functions, methods)
+    /// before variables and properties, production code before tests, then the most used. Ties are
+    /// broken by path, so the order is stable. Returns the inbound-relationship count with each.
+    pub fn lookup_ranked(
+        &self,
+        selector: &str,
+        control: &RequestControl,
+    ) -> Result<Vec<(&Symbol, usize)>> {
+        let found = self.find_matches(selector, control)?;
+        if found.is_empty() {
+            return Err(Error::new("SYMBOL_NOT_FOUND", selector, 3));
         }
+        let tier = |s: &Symbol| match s.kind.as_str() {
+            "class" | "interface" | "struct" | "enum" | "trait" | "type_alias" | "function"
+            | "method" | "constructor" | "route" | "module" | "namespace" | "table" | "view"
+            | "test" => 0u8,
+            "variable" | "property" | "column" | "index" | "config_key" => 1,
+            _ => 2,
+        };
+        let mut ranked: Vec<(&Symbol, usize)> = Vec::with_capacity(found.len());
+        for s in found {
+            let inbound = self
+                .matching_edges_at(control, &s.symbol_id, true, |e| {
+                    e.kind != "CONTAINS" && e.kind != "DECLARES"
+                })?
+                .len();
+            ranked.push((s, inbound));
+        }
+        ranked.sort_by(|(a, ia), (b, ib)| {
+            (
+                tier(a),
+                risk::is_test_path(&a.file_path),
+                std::cmp::Reverse(*ia),
+                &a.file_path,
+                a.span.start_line,
+            )
+                .cmp(&(
+                    tier(b),
+                    risk::is_test_path(&b.file_path),
+                    std::cmp::Reverse(*ib),
+                    &b.file_path,
+                    b.span.start_line,
+                ))
+        });
+        Ok(ranked)
+    }
+    /// The symbol a selector most plausibly means (see [`Service::lookup_ranked`]); several
+    /// matches are no longer an error, and [`Service::ambiguity_note`] says which were passed over.
+    pub fn lookup_with_control(&self, selector: &str, control: &RequestControl) -> Result<&Symbol> {
+        Ok(self.lookup_ranked(selector, control)?[0].0)
+    }
+    /// Call and reference sites that name `symbol` but resolve to nothing (or to several candidates
+    /// that include it): the callers the graph cannot show.
+    fn unseen_callers_of(&self, symbol: &Symbol) -> usize {
+        let key = format!(
+            "unresolved-names:{}:{}",
+            self.snapshot.generation_id,
+            self.snapshot.edges.len()
+        );
+        let names = self.snapshot.memo.cached(&key, || {
+            let mut counts: std::collections::HashMap<String, u32> =
+                std::collections::HashMap::new();
+            for e in &self.snapshot.edges {
+                if !matches!(e.kind.as_str(), "CALLS" | "REFERENCES" | "USES_TYPE")
+                    || !matches!(
+                        e.resolution.as_str(),
+                        "unresolved" | "dynamic" | "ambiguous"
+                    )
+                {
+                    continue;
+                }
+                // Evidence reads `path:line: name (reason)`.
+                let name = e
+                    .evidence
+                    .splitn(3, ':')
+                    .nth(2)
+                    .map(str::trim)
+                    .unwrap_or("");
+                let name = name.split([' ', '(']).next().unwrap_or("");
+                let name = name.rsplit("::").next().unwrap_or("");
+                if !name.is_empty() {
+                    *counts.entry(name.to_owned()).or_default() += 1;
+                }
+            }
+            counts
+        });
+        names.get(&symbol.name).copied().unwrap_or(0) as usize
+    }
+    /// Describes a selector that matched several symbols (None when it was unambiguous).
+    fn ambiguity_note(&self, selector: &str, control: &RequestControl) -> Option<Value> {
+        let ranked = self.lookup_ranked(selector, control).ok()?;
+        if ranked.len() < 2 {
+            return None;
+        }
+        let candidate = |(s, inbound): &(&Symbol, usize)| json!({"symbol_id":s.symbol_id,"kind":s.kind,"qualified_name":s.qualified_name,"file_path":s.file_path,"line":s.span.start_line,"inbound":inbound});
+        Some(json!({
+            "selector": selector,
+            "matches": ranked.len(),
+            "chosen": candidate(&ranked[0]),
+            "others": ranked.iter().skip(1).take(8).map(candidate).collect::<Vec<_>>(),
+            "rule": "declarations before variables, production before tests, then most used; add path:name to choose another",
+        }))
     }
     /// Up to 501 edges that end (`incoming`) or start at `node` and satisfy `predicate`, in edge
     /// order. Uses a per-snapshot table, so it costs the node's own edges, not a scan of all of them.
@@ -572,7 +666,7 @@ impl Service {
         }
         let mut truncated = false;
         let mut next_cursor = None;
-        let data = match operation {
+        let mut data = match operation {
             "status" => status_data(
                 &kortex_storage::SnapshotMetadata::from_snapshot(&self.snapshot),
                 Some(self.store.quick_integrity()?),
@@ -719,21 +813,75 @@ impl Service {
                 json!({"symbol":symbol,"documentation":documentation,"owner":symbol.owner_id.as_deref().and_then(|id|self.snapshot.symbol(id)),"callers":callers.into_iter().take(500).collect::<Vec<_>>(),"callees":callees.into_iter().take(500).collect::<Vec<_>>(),"tests":tests,"references":references.into_iter().take(500).collect::<Vec<_>>(),"types":types.into_iter().take(500).collect::<Vec<_>>(),"test_associations":test_associations})
             }
             "impact" => {
-                let target = self.lookup_with_control(string(args, "symbol")?, &control)?;
+                let selector = string(args, "symbol")?;
+                let ranked = self.lookup_ranked(selector, &control)?;
+                let target = ranked[0].0;
+                let ambiguity = self.ambiguity_note(selector, &control);
+                // Equally real declarations of one name (a function in two files, say) are all
+                // analysed and merged, so a shared name cannot hide callers.
+                let declaration = |s: &Symbol| {
+                    matches!(
+                        s.kind.as_str(),
+                        "class"
+                            | "interface"
+                            | "struct"
+                            | "enum"
+                            | "trait"
+                            | "type_alias"
+                            | "function"
+                            | "method"
+                            | "constructor"
+                            | "route"
+                    )
+                };
+                let targets: Vec<&Symbol> = ranked
+                    .iter()
+                    .map(|(s, _)| *s)
+                    .filter(|s| {
+                        declaration(s) == declaration(target)
+                            && risk::is_test_path(&s.file_path)
+                                == risk::is_test_path(&target.file_path)
+                    })
+                    .take(4)
+                    .collect();
                 let limits = self.limits(args)?;
                 let direction = Direction::parse(
                     args.get("direction")
                         .and_then(Value::as_str)
                         .unwrap_or("upstream"),
                 )?;
-                let t = kortex_graph::traverse_with_control(
-                    &self.snapshot,
-                    &target.symbol_id,
-                    direction,
-                    &limits,
-                    false,
-                    &control,
-                )?;
+                let mut merged = kortex_graph::Traversal {
+                    items: vec![],
+                    edges: vec![],
+                    truncated: false,
+                    ambiguous_relationships: 0,
+                    unresolved_relationships: 0,
+                };
+                let mut seen_ids: std::collections::HashSet<String> =
+                    targets.iter().map(|s| s.symbol_id.clone()).collect();
+                for t in &targets {
+                    let one = kortex_graph::traverse_with_control(
+                        &self.snapshot,
+                        &t.symbol_id,
+                        direction,
+                        &limits,
+                        false,
+                        &control,
+                    )?;
+                    merged.truncated |= one.truncated;
+                    merged.ambiguous_relationships += one.ambiguous_relationships;
+                    merged.unresolved_relationships += one.unresolved_relationships;
+                    merged.edges.extend(one.edges);
+                    for item in one.items {
+                        if seen_ids.insert(item.symbol_id.clone()) {
+                            merged.items.push(item);
+                        }
+                    }
+                }
+                merged
+                    .items
+                    .sort_by(|a, b| a.depth.cmp(&b.depth).then(a.symbol_id.cmp(&b.symbol_id)));
+                let t = merged;
                 truncated = t.truncated;
                 let direct = t.items.iter().filter(|i| i.depth == 1).count();
                 let indirect = t.items.len() - direct;
@@ -759,16 +907,81 @@ impl Service {
                             .and_then(|id| self.snapshot.symbol(id))
                     })
                     .collect();
-                let symbols: Vec<_> = t
-                    .items
+                // Per-file view of who depends on this: compact even for hub symbols with
+                // hundreds of dependent symbols.
+                let target_files: std::collections::HashSet<&str> =
+                    targets.iter().map(|s| s.file_path.as_str()).collect();
+                let mut by_file: std::collections::BTreeMap<&str, (usize, usize)> =
+                    std::collections::BTreeMap::new();
+                let mut symbols_in: Vec<(&Symbol, usize)> = vec![];
+                for r in &t.items {
+                    if let Some(s) = self.snapshot.symbol(&r.symbol_id) {
+                        symbols_in.push((s, r.depth));
+                        if !target_files.contains(s.file_path.as_str()) {
+                            let entry = by_file.entry(s.file_path.as_str()).or_default();
+                            entry.1 += 1;
+                            if r.depth == 1 {
+                                entry.0 += 1;
+                            }
+                        }
+                    }
+                }
+                let mut affected_files: Vec<Value> = by_file
                     .iter()
-                    .filter_map(|r| self.snapshot.symbol(&r.symbol_id))
+                    .map(|(path, (direct_n, total_n))| json!({"path":path,"direct":direct_n,"total":total_n,"is_test":risk::is_test_path(path),"module":risk::module_of(path)}))
                     .collect();
+                affected_files.sort_by(|a, b| {
+                    b["direct"]
+                        .as_u64()
+                        .cmp(&a["direct"].as_u64())
+                        .then(b["total"].as_u64().cmp(&a["total"].as_u64()))
+                        .then(a["path"].as_str().cmp(&b["path"].as_str()))
+                });
+                let direct_files = by_file.values().filter(|(d, _)| *d > 0).count();
+                let test_files = affected_files
+                    .iter()
+                    .filter(|f| f["is_test"] == true)
+                    .count();
+                let modules: std::collections::BTreeSet<String> =
+                    by_file.keys().map(|p| risk::module_of(p)).collect();
+                let risk_report = risk::assess(&risk::Inputs {
+                    name: &target.name,
+                    path: &target.file_path,
+                    exported: target.attributes["exported"] == true
+                        || target.visibility == "public",
+                    direct_files,
+                    total_files: by_file.len(),
+                    test_files,
+                    modules: modules.len(),
+                    unseen_callers: targets.iter().map(|s| self.unseen_callers_of(s)).sum(),
+                });
+                // Symbols ordered so that each dependent file appears early: a shortened list still
+                // names as many files as possible.
+                let mut first_of_file: std::collections::HashSet<&str> =
+                    std::collections::HashSet::new();
+                let (mut leading, mut rest): (Vec<&Symbol>, Vec<&Symbol>) = (vec![], vec![]);
+                for (s, depth) in &symbols_in {
+                    let _ = depth;
+                    if first_of_file.insert(s.file_path.as_str()) {
+                        leading.push(s)
+                    } else {
+                        rest.push(s)
+                    }
+                }
+                leading.extend(rest);
+                let symbols = leading;
                 let mut reached: std::collections::HashSet<&str> =
                     t.items.iter().map(|r| r.symbol_id.as_str()).collect();
                 reached.insert(target.symbol_id.as_str());
                 let affected_documents = docs::documents_for(self, &reached, &control)?;
-                json!({"affected_documents":affected_documents,"target":target,"risk":if t.items.len()>100{"high"}else if t.items.len()>10{"medium"}else{"low"},"risk_is_heuristic":true,"direct":direct,"indirect":indirect,"partial":t.ambiguous_relationships>0 || t.unresolved_relationships>0,"traversal":t,"symbols":symbols,"likely_tests":tests,"likely_test_associations":likely_test_associations})
+                let mut out = json!({"affected_documents":affected_documents,"target":target,"risk":risk_report["level"],"risk_score":risk_report["score"],"risk_factors":risk_report["factors"],"risk_basis":risk_report["basis"],"direct":direct,"indirect":indirect,"files":{"direct":direct_files,"total":by_file.len(),"tests":test_files,"modules":modules.len()},"affected_files":affected_files,"partial":t.ambiguous_relationships>0 || t.unresolved_relationships>0,"traversal":t,"symbols":symbols,"likely_tests":tests,"likely_test_associations":likely_test_associations});
+                if targets.len() > 1 {
+                    out["targets"] = json!(targets.iter().map(|s| json!({"symbol_id":s.symbol_id,"kind":s.kind,"qualified_name":s.qualified_name,"file_path":s.file_path,"line":s.span.start_line})).collect::<Vec<_>>());
+                }
+                if let Some(note) = ambiguity {
+                    out["ambiguity"] = note;
+                }
+                out
             }
             "trace" => {
                 let from = self.lookup_with_control(string(args, "from")?, &control)?;
@@ -838,6 +1051,29 @@ impl Service {
             }
             _ => return Err(Error::new("UNKNOWN_OPERATION", operation, 2)),
         };
+        // A name that matched several symbols is no longer an error: the best match is used and the
+        // alternatives are listed, so the reader can see and override the choice.
+        if matches!(operation, "context" | "graph" | "docs") {
+            if let Some(note) = args
+                .get("symbol")
+                .and_then(Value::as_str)
+                .and_then(|sel| self.ambiguity_note(sel, &control))
+            {
+                data["ambiguity"] = note;
+            }
+        } else if operation == "trace" {
+            let notes: Vec<Value> = ["from", "to"]
+                .iter()
+                .filter_map(|k| {
+                    args.get(*k)
+                        .and_then(Value::as_str)
+                        .and_then(|sel| self.ambiguity_note(sel, &control))
+                })
+                .collect();
+            if !notes.is_empty() {
+                data["ambiguity"] = json!(notes);
+            }
+        }
         execution::finish(
             &context,
             operation,

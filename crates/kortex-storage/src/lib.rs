@@ -199,6 +199,9 @@ impl Store {
                     expected += 1;
                     stored.push(row.get(1).map_err(db_error)?);
                 }
+                if stored.first().is_some_and(|c| c.starts_with(PART_MAGIC)) {
+                    return snapshot_from_parts(&stored);
+                }
                 // Compressed chunks are independent, so they are inflated side by side.
                 let bytes = if stored
                     .first()
@@ -500,6 +503,138 @@ pub(crate) fn snapshot_chunk_bytes() -> usize {
 /// Marks a snapshot chunk stored as raw DEFLATE (the JSON compresses about tenfold). Chunks
 /// without it are the older uncompressed format and are still read.
 pub(crate) const COMPRESSED_CHUNK_MAGIC: &[u8; 4] = b"KXZ1";
+/// Marks the part format: each stored chunk is one self-contained piece of the snapshot (the header,
+/// a batch of files, or a batch of edges) as raw DEFLATE, so the whole graph is read back in parallel.
+pub(crate) const PART_MAGIC: &[u8; 4] = b"KXZ2";
+/// Snapshots with at least this many files plus edges use the part format.
+pub(crate) const PART_THRESHOLD: usize = 20_000;
+const FILES_PER_PART: usize = 400;
+const EDGES_PER_PART: usize = 40_000;
+
+fn worker_count() -> usize {
+    std::thread::available_parallelism()
+        .map_or(2, usize::from)
+        .clamp(1, 8)
+}
+/// Run `job` for every index in `0..n` on a small pool, keeping results in order.
+fn parallel_map<T: Send>(n: usize, job: impl Fn(usize) -> Result<T> + Sync) -> Result<Vec<T>> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let slots: std::sync::Mutex<Vec<Option<Result<T>>>> =
+        std::sync::Mutex::new((0..n).map(|_| None).collect());
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count().min(n.max(1)) {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= n {
+                        break;
+                    }
+                    let result = job(i);
+                    slots.lock().unwrap_or_else(|p| p.into_inner())[i] = Some(result);
+                }
+            });
+        }
+    });
+    slots
+        .into_inner()
+        .unwrap_or_else(|p| p.into_inner())
+        .into_iter()
+        .map(|slot| {
+            slot.unwrap_or_else(|| {
+                Err(Error::new(
+                    "STORAGE_ERROR",
+                    "snapshot worker did not finish",
+                    6,
+                ))
+            })
+        })
+        .collect()
+}
+fn deflate(kind: u8, json: &[u8]) -> Result<Vec<u8>> {
+    use std::io::Write;
+    let mut out = PART_MAGIC.to_vec();
+    out.push(kind);
+    let mut encoder = flate2::write::DeflateEncoder::new(out, flate2::Compression::new(3));
+    encoder
+        .write_all(json)
+        .map_err(|e| Error::new("STORAGE_ERROR", e.to_string(), 6))?;
+    encoder
+        .finish()
+        .map_err(|e| Error::new("STORAGE_ERROR", e.to_string(), 6))
+}
+/// The snapshot as independent compressed parts, built on all cores. Never forms the whole graph as one string.
+pub(crate) fn snapshot_parts(snapshot: &Snapshot) -> Result<Vec<Vec<u8>>> {
+    let file_parts = snapshot.files.len().div_ceil(FILES_PER_PART);
+    let edge_parts = snapshot.edges.len().div_ceil(EDGES_PER_PART);
+    let header = serde_json::json!({
+        "repo_id": snapshot.repo_id, "root": snapshot.root, "generation_id": snapshot.generation_id, "git_head": snapshot.git_head,
+        "config_hash": snapshot.config_hash, "grammar_hash": snapshot.grammar_hash, "resolution_hash": snapshot.resolution_hash,
+        "diagnostics": snapshot.diagnostics,
+    });
+    let mut parts = vec![deflate(b'H', &serde_json::to_vec(&header)?)?];
+    parts.extend(parallel_map(file_parts, |i| {
+        let range = i * FILES_PER_PART..((i + 1) * FILES_PER_PART).min(snapshot.files.len());
+        deflate(b'F', &serde_json::to_vec(&snapshot.files[range])?)
+    })?);
+    parts.extend(parallel_map(edge_parts, |i| {
+        let range = i * EDGES_PER_PART..((i + 1) * EDGES_PER_PART).min(snapshot.edges.len());
+        deflate(b'E', &serde_json::to_vec(&snapshot.edges[range])?)
+    })?);
+    Ok(parts)
+}
+/// Rebuild a snapshot from its parts, decompressing and parsing them in parallel.
+fn snapshot_from_parts(stored: &[Vec<u8>]) -> Result<Snapshot> {
+    use std::io::Read;
+    enum Part {
+        Header(Box<serde_json::Value>),
+        Files(Vec<kortex_core::ParsedFile>),
+        Edges(Vec<kortex_core::Edge>),
+    }
+    let corrupt = |m: String| Error::new("CORRUPT_INDEX", m, 6);
+    let parts = parallel_map(stored.len(), |i| {
+        let chunk = &stored[i];
+        if chunk.len() < 5 || &chunk[..4] != PART_MAGIC {
+            return Err(corrupt("snapshot part has no header".into()));
+        }
+        let mut json = Vec::new();
+        flate2::read::DeflateDecoder::new(&chunk[5..])
+            .read_to_end(&mut json)
+            .map_err(|e| corrupt(format!("snapshot part cannot be decompressed: {e}")))?;
+        let bad = |e: serde_json::Error| corrupt(e.to_string());
+        Ok(match chunk[4] {
+            b'H' => Part::Header(Box::new(serde_json::from_slice(&json).map_err(bad)?)),
+            b'F' => Part::Files(serde_json::from_slice(&json).map_err(bad)?),
+            b'E' => Part::Edges(serde_json::from_slice(&json).map_err(bad)?),
+            _ => return Err(corrupt("unknown snapshot part".into())),
+        })
+    })?;
+    let mut snapshot = Snapshot::default();
+    let mut have_header = false;
+    for part in parts {
+        match part {
+            Part::Header(h) => {
+                let text = |k: &str| h[k].as_str().unwrap_or("").to_owned();
+                snapshot.repo_id = text("repo_id");
+                snapshot.root = text("root");
+                snapshot.generation_id = text("generation_id");
+                snapshot.git_head = h["git_head"].as_str().map(str::to_owned);
+                snapshot.config_hash = text("config_hash");
+                snapshot.grammar_hash = text("grammar_hash");
+                snapshot.resolution_hash = text("resolution_hash");
+                snapshot.diagnostics =
+                    serde_json::from_value(h["diagnostics"].clone()).unwrap_or_default();
+                have_header = true;
+            }
+            Part::Files(mut f) => snapshot.files.append(&mut f),
+            Part::Edges(mut e) => snapshot.edges.append(&mut e),
+        }
+    }
+    if !have_header {
+        return Err(corrupt("snapshot header part missing".into()));
+    }
+    Ok(snapshot)
+}
+
 pub(crate) fn compress_chunk(raw: &[u8]) -> Result<Vec<u8>> {
     use std::io::Write;
     let mut out = COMPRESSED_CHUNK_MAGIC.to_vec();

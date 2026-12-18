@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build one public release archive plus its SHA-256 file for the one-line installers.
 
-Usage: release_archive.py --version v0.1.7 --target aarch64-apple-darwin --bin-dir target/release --output dist
+Usage: release_archive.py --version v0.1.8 --target aarch64-apple-darwin --bin-dir target/release --output dist
 
 Produces `kortex-<version>-<target>.tar.gz` (`.zip` for Windows targets) holding a single top-level
 folder with the binaries, LICENSE, README, the quick-start page and third-party notices, and
